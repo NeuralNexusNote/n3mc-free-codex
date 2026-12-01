@@ -141,10 +141,15 @@ def handle(event, stream=None):
         server_ok = False if target else nm.ensure_server(cfg)
         search = None
         if prompt:
-            if target is None and server_ok and nm._FOREIGN_SERVER_ROOT is None:
-                nm._hook_repair()
-            query = text[:cfg["search_query_max_chars"]]
-            search = nm._search_output(query, cfg, server_ok, sid, target=target)
+            try:
+                if target is None and server_ok and nm._FOREIGN_SERVER_ROOT is None:
+                    nm._hook_repair()
+                query = text[:cfg["search_query_max_chars"]]
+                search = nm._search_output(query, cfg, server_ok, sid, target=target)
+            except Exception as exc:
+                # A recall failure must not skip capture of the incoming prompt.
+                print(f"N3MC: prompt search failed ({type(exc).__name__})", file=sys.stderr)
+                search = nm.render_placeholder("_(memory search unavailable)_", [])
         prefix = "user" if prompt else "claude"
         chunks = nm.add_chunk_prefixes(nm.chunk_text(nm.purify_text(text)), prefix)
         project = project_name(payload.get("cwd")) if target else None

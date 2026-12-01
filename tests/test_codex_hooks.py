@@ -434,6 +434,26 @@ def test_foreign_target_is_never_used(monkeypatch, paths):
     assert not (paths["mem"] / "n3memory.db").exists()
 
 
+def test_search_render_failure_still_saves_prompt(monkeypatch, capsys):
+    monkeypatch.setattr(nm, "ensure_server", lambda cfg: True)
+    saved = []
+
+    def post(path, body, **kwargs):
+        if path == "/buffer":
+            saved.append(body)
+        return {"status": "ok", "results": []}
+
+    def fail_render(*args, **kwargs):
+        raise RuntimeError("renderer failure")
+
+    monkeypatch.setattr(nm, "_post", post)
+    monkeypatch.setattr(nm, "render_memory_context", fail_render)
+    assert emit("UserPromptSubmit", "test query") == 0
+    output = json.loads(capsys.readouterr().out)
+    assert "memory search unavailable" in output["hookSpecificOutput"]["additionalContext"]
+    assert [(row["content"], row["turn_id"]) for row in saved] == [("[user] test query", "t")]
+
+
 def test_installed_hook_resolves_outside_repo(tmp_path):
     (tmp_path / "n3memorycore_free_codex.py").write_text("raise RuntimeError('wrong package')", encoding="utf-8")
     cp = subprocess.run([sys.executable, "-I", "-m", "n3memorycore_free_codex.codex_entry", "--help"],

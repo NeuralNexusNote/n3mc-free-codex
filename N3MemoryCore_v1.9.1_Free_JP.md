@@ -1168,6 +1168,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 両フックはホストの同一 `turn_id` を渡します。同じ往復は発言・応答の順で、各側の中ではrowid順です。`/search` は `results`・`pairs`・`pairs_omitted` を返します。強い一致から補足の往復を最大 `pair_top_n` 件選び、`pair_max_chars` を守ります。CLI検索はMarkdownを標準出力へ書き、フックは `additionalContext` で渡します。補足の往復取得に失敗しても順位付きの検索結果を保持します。検索応答の一部が不正なら、表示できる候補・補足を元の順序で残し、欠落を知らせます。有効な順位付き候補が1件も残らない不正な応答は検索不能と伝えます。出力できない孤立サロゲートは表示時に除きます。発言はどの場合も通常どおり保存します。検索後に発言の保存が失敗した場合は、検索結果とともに通知を返します。長い出力はCodex側の `additionalContextLimit` に応じて短縮される場合があります。SQLiteの記録はそのまま保持されます。記憶コンテキストファイルは作りません。
 
+UserPromptSubmit では、検索前の修復・検索・結果の整形で予期しない例外が起きても、保存対象の発言を元のセッションIDとターンIDで通常どおり保存する。additionalContext には「memory search unavailable」を返し、標準エラーには例外の型を記録する。回帰試験では結果の整形時に RuntimeError を発生させ、検索不能の通知、短い発言1件の保存要求とターンIDを確認する。保存に成功した場合の終了コードは0とする。
+
 ### 補足の往復の表示
 
 1. **ペア復元**: `/search` は `results`（スコア順ヒット）、`pairs`（同 turn_id の兄弟行を順序付きで取得）、`pairs_omitted` の 3 フィールドを返します。並び順は [user] → [claude]、各ロール内では rowid 順。
