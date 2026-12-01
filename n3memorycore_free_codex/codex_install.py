@@ -1,6 +1,7 @@
 """Install the two Codex handlers in the user's hook registry."""
 import base64
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -13,6 +14,9 @@ EVENT_FLAGS = {"UserPromptSubmit": "--prompt", "Stop": "--stop"}
 MODULE = "n3memorycore_free_codex.codex_entry"
 STATUS = "N3MC-Free-Codex memory"
 _OWN_MODULE = re.compile(r"(?<![\w.])(?:n3memorycore_free_codex|n3memorycore)\.codex_entry(?![\w.])")
+_OWN_LAUNCHERS = {"--prompt": "n3mc-free-codex-hook.exe", "--stop": "n3mc-free-codex-stop-hook.exe"}
+LOCK_WAIT_SECONDS = 5
+LOCK_MAX_AGE_SECONDS = 60
 
 
 def hooks_path():
@@ -42,6 +46,10 @@ def _owns_handler(handler, flag):
     command = handler.get("command")
     if not isinstance(command, str):
         return False
+    direct = re.fullmatch(r'\s*(?:"([^"]+)"|\x27([^\x27]+)\x27|([^\s"\x27;&|]+))\s*', command)
+    if direct:
+        executable = next(part for part in direct.groups() if part is not None)
+        return ntpath.basename(executable).casefold() == _OWN_LAUNCHERS.get(flag)
     encoded = re.search(r"(?i)(?:^|\s)-EncodedCommand\s+([A-Za-z0-9+/=]+)\s*$", command)
     if encoded:
         try:
@@ -87,15 +95,23 @@ def register_hooks():
     path = hooks_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_name(path.name + ".n3mc.lock")
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
-            with lock.open("xb"):
-                pass
+            handle = lock.open("xb")
             break
         except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > LOCK_MAX_AGE_SECONDS:
+                    lock.unlink()
+                    continue
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                pass
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"another hooks registration holds {lock}")
+                raise TimeoutError(f"another hooks registration holds {lock}. "
+                                   "If no registration is running, remove this lock file and retry.")
             time.sleep(0.05)
     staging = None
     try:
@@ -109,14 +125,22 @@ def register_hooks():
             backup = path.with_name(f"{path.name}.{time.time_ns()}.bak")
             with backup.open("xb") as stream:
                 stream.write(raw)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as handle:
-            staging = Path(handle.name)
-            handle.write((json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as stream:
+            staging = Path(stream.name)
+            stream.write((json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(staging, path)
         return path, True
     finally:
-        if staging is not None:
-            staging.unlink(missing_ok=True)
-        lock.unlink(missing_ok=True)
+        try:
+            if staging is not None:
+                staging.unlink(missing_ok=True)
+        finally:
+            lock_info = os.fstat(handle.fileno())
+            handle.close()
+            try:
+                if os.path.samestat(lock_info, lock.stat()):
+                    lock.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass

@@ -6,7 +6,7 @@ User-visible changes to N3MemoryCore Free for Codex.
 
 - Dedicated Python package, commands, data root, and port for side-by-side use with the original Free edition.
 - Codex prompt and Stop hooks with host IDs, local audit records, suppression of opted-out or detected-secret turns, and manual hook trust.
-- Optional read-only search of a verified original Free server. Connected Codex conversation events stay in the local audit log.
+- Optional connected mode searches a verified Free or Pro memory server and saves eligible Codex prompts and replies to that server. Audit logging remains local. Connected saves have no local database fallback.
 - The instruction documents are v1.9.1 (`N3MemoryCore_v1.9.1_Free_EN.md`, `N3MemoryCore_v1.9.1_Free_JP.md`).
 
 ## [1.9.0] - 2026-11-18

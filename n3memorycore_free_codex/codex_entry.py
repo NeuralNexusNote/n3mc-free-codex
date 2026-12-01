@@ -1,16 +1,22 @@
 """Codex UserPromptSubmit and Stop hooks, using the host's conversation IDs."""
-import os
-import sys
+import os as _os
+import sys as _sys
 
 if __name__ == "__main__":
-    cwd = os.path.normcase(os.path.abspath(os.getcwd()))
-    source = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    if sys.path and os.path.normcase(os.path.abspath(sys.path[0])) == cwd and source != cwd:
-        del sys.path[0]
+    # Drop the caller's current folder from the import path unless this is the source checkout.
+    try:
+        _cwd = _os.path.normcase(_os.path.abspath(_os.getcwd()))
+        _pkg_parent = _os.path.normcase(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        if _sys.path and _os.path.normcase(_os.path.abspath(_sys.path[0])) == _cwd and _pkg_parent != _cwd:
+            del _sys.path[0]
+    except Exception:  # noqa: BLE001
+        pass
 
 import argparse
 import hashlib
 import json
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -36,15 +42,16 @@ def _read_event(event, stream):
         raise ValueError("hook event must be a JSON object")
     if payload.get("hook_event_name", event) != event:
         raise ValueError("hook event name does not match the registered handler")
-    ids = ("session_id", "thread_id", "turn_id")
-    for name in ids:
-        if name in payload and (not isinstance(payload[name], str) or not payload[name].strip()):
+    session = payload.get("session_id")
+    thread = payload.get("thread_id")
+    for name, value in (("session_id", session), ("thread_id", thread)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
             raise ValueError(f"invalid {name}")
-    sid = payload.get("session_id") or payload.get("thread_id")
+    sid = session or thread
     tid = payload.get("turn_id")
-    if not sid or not tid:
-        raise ValueError("missing session or turn ID")
-    if "session_id" in payload and "thread_id" in payload and payload["session_id"] != payload["thread_id"]:
+    if sid is None or not isinstance(tid, str) or not tid.strip():
+        raise ValueError("missing or invalid session or turn ID")
+    if session is not None and thread is not None and session != thread:
         raise ValueError("session_id and thread_id disagree")
     key = "prompt" if event == "UserPromptSubmit" else "last_assistant_message"
     text = payload.get(key)
@@ -73,6 +80,8 @@ def _audit_once(nm, event, payload, raw, sid, tid):
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # Serialize append, retry detection and rotation across the two hook processes.
     with nm._audit_guard():
+        if event == "Stop":
+            nm._prune_audit_receipts(time.time() - nm.TURN_FILE_MAX_AGE)
         seen = paths.MEMORY_DIR
         receipt = Path(seen) / "audit_seen" / identity[:2] / identity[2:]
         if receipt.is_file():
@@ -116,12 +125,15 @@ def handle(event, stream=None):
     from . import n3memory as nm
     from .project import project_name
 
+    audit_warning = None
     try:
         _audit_once(nm, event, payload, raw, sid, tid)
     except OSError:
-        print(f"N3MC: {event} audit could not be written", file=sys.stderr)
-        return 1
+        audit_warning = f"N3MC: {event} audit could not be written."
+        print(audit_warning, file=sys.stderr)
     if not text.strip():
+        if prompt and audit_warning:
+            _json_output({"systemMessage": audit_warning})
         return 0
     try:
         cfg = nm._load_config()
@@ -143,8 +155,9 @@ def handle(event, stream=None):
             failed = status == "error" or failed
         if prompt:
             output = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": search}}
-            if failed:
-                output["systemMessage"] = nm.FATAL_WARNING
+            warnings = [message for message in (audit_warning, nm.FATAL_WARNING if failed else None) if message]
+            if warnings:
+                output["systemMessage"] = "\n".join(warnings)
             _json_output(output)
         elif failed:
             print(nm.FATAL_WARNING, file=sys.stderr)

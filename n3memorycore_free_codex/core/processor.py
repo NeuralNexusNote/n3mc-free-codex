@@ -4,6 +4,7 @@ import re
 import sqlite3
 import sys
 import time
+from bisect import bisect_right
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -21,11 +22,8 @@ from .database import (
     find_unindexed_memories,
     serialize_vector,        # used by /repair
     get_memories_by_turn_id, # used by Q-A pairing
-    strip_fts_punctuation,   # used by the /repair FTS migration
     get_vector,
-    fts_terms,
     bigram_terms,
-    bigram_text,
     fts_index_text,
 )
 
@@ -237,73 +235,38 @@ def purify_text(text) -> str:
     return _replace_code_blocks(sanitize_surrogates(text))
 
 
-_SENTENCE_RE = re.compile(r'(?<=[.!?])\s+|(?<=[。！？])')
-
-
-def _split_sentences(paragraph):
-    return [s.strip() for s in _SENTENCE_RE.split(paragraph) if s and s.strip()]
-
-
-def _hard_windows(text, max_chars, overlap):
-    if len(text) <= max_chars:
-        return [text]
-    step = max(1, max_chars - overlap)
-    out = []
-    i = 0
-    while i < len(text):
-        out.append(text[i:i + max_chars])
-        if i + max_chars >= len(text):
-            break
-        i += step
-    return out
+_PARAGRAPH_RE = re.compile(r'(?:\r?\n[^\S\r\n]*)+\r?\n')
+_SENTENCE_RE = re.compile(r'[.!?](?=\s)|[。！？]')
 
 
 def chunk_text(text, max_chars=400, overlap=40) -> list:
-    """Split text into overlapping chunks: paragraph -> sentence -> hard window.
-    No chunk is longer than max_chars; every character of the text is kept in order."""
-    if text is None:
+    """Slice at paragraph or sentence ends when possible, keeping the original text."""
+    if not text or not text.strip():
         return []
-    text = text.strip()
-    if not text:
-        return []
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
     if len(text) <= max_chars:
         return [text]
-    # pieces: (separator before the piece, piece, is_window)
-    pieces = []
-    paragraphs = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
-    for pi, para in enumerate(paragraphs):
-        psep = "\n\n" if pi > 0 else ""
-        if len(para) <= max_chars:
-            pieces.append((psep, para, False))
-            continue
-        for si, sent in enumerate(_split_sentences(para)):
-            ssep = psep if si == 0 else " "
-            if len(sent) <= max_chars:
-                pieces.append((ssep, sent, False))
-            else:
-                for wi, win in enumerate(_hard_windows(sent, max_chars, overlap)):
-                    pieces.append((ssep if wi == 0 else "", win, True))
-    chunks, cur = [], ""
-    for sep, piece, is_window in pieces:
-        if not cur:
-            cur = piece
-            continue
-        if not is_window and len(cur) + len(sep) + len(piece) <= max_chars:
-            cur = cur + sep + piece
-            continue
-        chunks.append(cur)
-        if is_window:
-            cur = piece  # hard windows already overlap each other
-            continue
-        sep2 = sep if sep else " "
-        room = max_chars - len(piece) - len(sep2)
-        tail_len = min(overlap, room, len(cur))
-        if tail_len > 0:
-            cur = cur[-tail_len:] + sep2 + piece
-        else:
-            cur = piece
-    if cur:
-        chunks.append(cur)
+
+    paragraph_ends = [match.end() for match in _PARAGRAPH_RE.finditer(text)]
+    sentence_ends = [match.end() for match in _SENTENCE_RE.finditer(text)]
+    overlap = max(0, min(overlap, max_chars - 1))
+    chunks = []
+    previous_end = 0
+    while previous_end < len(text):
+        # Always leave room for new text even if the last boundary was close.
+        start = max(0, previous_end - overlap)
+        end = min(start + max_chars, len(text))
+        if end < len(text):
+            for boundaries in (paragraph_ends, sentence_ends):
+                index = bisect_right(boundaries, end) - 1
+                if index >= 0 and boundaries[index] > previous_end:
+                    end = boundaries[index]
+                    break
+        chunk = text[start:end]
+        if chunk.strip():
+            chunks.append(chunk)
+        previous_end = end
     return chunks
 
 
@@ -315,7 +278,7 @@ def add_chunk_prefixes(chunks, role) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Cross-encoder rerank (CPU only, not in the specification)
+# Cross-encoder rerank (CPU, §5 step 5b)
 # ---------------------------------------------------------------------------
 
 DEFAULT_RERANK_MODEL = "hotchpotch/japanese-reranker-xsmall-v2"
@@ -452,10 +415,6 @@ _DEFAULTS = {
     "pair_max_chars": 3000, "version_order_enabled": True, "version_sim_threshold": 0.98,
     "version_min_chars": 100, "reply_sim_rerank_enabled": False, "reply_sim_alpha": 0.3,
     "reply_sim_floor": 0.80, "reply_sim_span": 0.15, "weak_related_bonus": 0.025,
-    # Search improvements (CPU only, not in the specification). The specification's behaviour comes
-    # back with n3memory.SPEC_SEARCH_SETTINGS (vector_min_cos 0.85, fts_stopwords false, 0 for the rest).
-    "fts_stopwords": False, "kw_only_min_terms": 0, "top_matches_max": 0, "top_matches_session_max": 0,
-    "cross_lang_min_cos": 0.0, "semantic_rescue_min_cos": 0.0, "semantic_rescue_margin": 0.02,
     # Cross-encoder rerank (§5 step 5b), no evidence for a fact question (step 6b), no chunk twice (§5 render)
     "rerank_enabled": True, "rerank_alpha": 0.6, "rerank_query_chars": 300, "rerank_candidates": 20,
     "evidence_gate_enabled": True, "evidence_min_rerank": 0.1, "evidence_min_rerank_latin": 0.02,
@@ -478,37 +437,6 @@ def _cos(a, b):
     if na == 0 or nb == 0:
         return 0.0
     return _dot(a, b) / (na * nb)
-
-
-def _query_term_count(terms):
-    """How many distinct question terms there are (trigram and bigram terms, case ignored)."""
-    tri, bi = terms
-    return len({t.lower() for t in tri} | {t.lower() for t in bi})
-
-
-def _matched_terms(content, terms):
-    """How many distinct question terms (trigram terms, bigram terms) occur in the record. The words
-    N3MC writes (the role prefix, `[code omitted]`) are left out, as in the FTS index."""
-    tri, bi = terms
-    text = fts_index_text(content)
-    low = strip_fts_punctuation(text).lower()
-    toks = set(bigram_text(text).lower().split())
-    hit = {t.lower() for t in tri if t.lower() in low}
-    hit |= {t.lower() for t in bi if t.lower() in toks}
-    return len(hit)
-
-
-_CJK_LETTER_RE = re.compile(r'[぀-ヿ㐀-鿿가-힯]')
-_ROLE_PREFIX_RE = re.compile(r'^\[(?:user|claude)(?: \d+/\d+)?\] ')
-
-
-def _is_cjk_text(text):
-    """True when CJK characters are a fifth or more of the letters (role prefix left out)."""
-    body = _ROLE_PREFIX_RE.sub('', text or '')
-    letters = [ch for ch in body if ch.isalpha()]
-    if not letters:
-        return False
-    return sum(1 for ch in letters if _CJK_LETTER_RE.match(ch)) * 5 >= len(letters)
 
 
 def _order_key(r):
@@ -654,38 +582,20 @@ def _collapse_identical_content(results):
     return out
 
 
-def _cap_per_turn(results, limit, cap=2, session_id=None, session_cap=0):
-    """At most `cap` rows per turn_id and `limit` rows in all, in the order given. With `session_id`
-    and `session_cap` (> 0), the rows of that session take at most `session_cap` places while rows of
-    other sessions can fill them; places still free afterwards go to the further rows of that session."""
-    counts, chosen, held = {}, set(), []
-    in_session = 0
-
-    def take(i, r):
-        t = r.get("turn_id")
-        if t is not None:
-            if counts.get(t, 0) >= cap:
-                return
-            counts[t] = counts.get(t, 0) + 1
-        chosen.add(i)
-
-    for i, r in enumerate(results):
+def _cap_per_turn(results, limit, cap=2):
+    """Take up to the result limit in order, keeping at most cap rows per known turn."""
+    counts = {}
+    chosen = []
+    for row in results:
         if len(chosen) >= limit:
             break
-        t = r.get("turn_id")
-        if t is not None and counts.get(t, 0) >= cap:
-            continue
-        if session_id and session_cap > 0 and r.get("session_id") == session_id:
-            if in_session >= session_cap:
-                held.append((i, r))
+        turn = row.get("turn_id")
+        if turn is not None:
+            if counts.get(turn, 0) >= cap:
                 continue
-            in_session += 1
-        take(i, r)
-    for i, r in held:
-        if len(chosen) >= limit:
-            break
-        take(i, r)
-    return [r for i, r in enumerate(results) if i in chosen]
+            counts[turn] = counts.get(turn, 0) + 1
+        chosen.append(row)
+    return chosen
 
 
 def _build_pairs(conn, results, cfg):
@@ -861,15 +771,13 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         except Exception as e:  # noqa: BLE001
             print(f"Warning: vector search failed ({type(e).__name__}: {e})", file=sys.stderr)
             vec_rows = []
-    # fts_stopwords: English function words are not keyword terms (not in the specification)
-    stop = bool(_cfg(cfg, "fts_stopwords"))
     try:
-        tri_rows = search_fts(conn, query, k, since, until, stopwords=stop)
+        tri_rows = search_fts(conn, query, k, since, until)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         tri_rows = []
     try:
-        bi_rows = search_fts_bigram(conn, query, k, since, until, stopwords=stop)
+        bi_rows = search_fts_bigram(conn, query, k, since, until)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: bigram keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         bi_rows = []
@@ -907,56 +815,13 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         d.update(score=score, filter_score=fscore, cos_sim=cos_value, keyword_relevance=kr)
         return d
 
-    # cross_lang_min_cos (not in the specification; 0 = off): the best vector hit written in the
-    # other script (CJK or not) counts as a vector match from this cosine on. e5 gives a question and
-    # a record in different languages a lower cosine than a same-language pair, so vector_min_cos
-    # alone never lets them through.
-    cross_floor = float(_cfg(cfg, "cross_lang_min_cos") or 0)
-    cross_best = None
-    if cross_floor and real_cos:
-        q_cjk = _is_cjk_text(query)
-        other = [(c, rid) for rid, c in real_cos.items()
-                 if c < vmin and _is_cjk_text(rows_by_rowid[rid]["content"]) != q_cjk]
-        if other:
-            c_top, rid_top = max(other)
-            if c_top >= cross_floor:
-                cross_best = rid_top
-    # semantic rescue (not in the specification; semantic_rescue_min_cos 0 = off): the closest exchange
-    # counts as a vector match below vector_min_cos when its cosine is at least semantic_rescue_min_cos
-    # and beats every other exchange by semantic_rescue_margin. A question with an answer usually has
-    # one exchange clearly ahead; for a question without one, the nearest records lie close together.
-    rescue_floor = float(_cfg(cfg, "semantic_rescue_min_cos") or 0)
-    rescued = None
-    if rescue_floor and real_cos:
-        best = {}
-        for rid, c in real_cos.items():
-            key = rows_by_rowid[rid].get("turn_id") or ("row", rid)
-            if key not in best or c > best[key][0]:
-                best[key] = (c, rid)
-        ranked = sorted(best.values(), reverse=True)
-        top_c, top_rid = ranked[0]
-        second = ranked[1][0] if len(ranked) > 1 else 0.0
-        if vmin > top_c >= rescue_floor and top_c - second >= float(_cfg(cfg, "semantic_rescue_margin")):
-            rescued = top_rid
-    # kw_only_min_terms (not in the specification; 0 or 1 = off): a row found only by the keywords
-    # goes to Top matches only when it holds that many distinct question terms; otherwise it can
-    # still be a weak match. A question with fewer terms needs all of its terms ("Lincoln", "Lemon
-    # Squeezy"): otherwise no keyword row could ever reach Top matches.
-    min_terms = int(_cfg(cfg, "kw_only_min_terms") or 0)
-    q_terms = (fts_terms(query, stop), bigram_terms(query, stop)) if min_terms > 1 else None
-    if q_terms:
-        min_terms = min(min_terms, _query_term_count(q_terms))
-
     main, weak_pool = [], {}
     for rowid in rows_by_rowid:
         rc = real_cos.get(rowid)
         in_fts = rowid in kw
-        if rc is not None and (rc >= vmin or rowid == cross_best or rowid == rescued):
+        if rc is not None and rc >= vmin:
             cand = make(rowid, rc)
         elif in_fts:
-            if q_terms and _matched_terms(rows_by_rowid[rowid]["content"], q_terms) < min_terms:
-                weak_pool[rowid] = make(rowid, rc or 0.0)
-                continue
             cand = make(rowid, 0.0)  # an FTS-only hit
         else:
             weak_pool[rowid] = make(rowid, rc or 0.0)  # step 1: below vector_min_cos
@@ -996,15 +861,7 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
                     main = _order_versions_newest_first(conn, main, cfg)
                 except Exception as e:  # noqa: BLE001
                     print(f"Warning: version ordering skipped ({type(e).__name__}: {e})", file=sys.stderr)
-    # top_matches_max (not in the specification; 0 = none): a cap on Top matches only
-    strong_cap = min(limit, int(_cfg(cfg, "top_matches_max") or 0) or limit)
-    # top_matches_session_max (not in the specification; 0 = none): the rows of the current session
-    # are already in Claude's context, so they take at most this many Top matches slots and the
-    # other sessions fill the rest; slots the other sessions leave free go back to the current
-    # session (its older part may have been compacted out of the context). A search without
-    # session_id has no current session.
-    session_cap = int(_cfg(cfg, "top_matches_session_max") or 0)
-    main = _cap_per_turn(main, strong_cap, session_id=session_id, session_cap=session_cap)  # 6
+    main = _cap_per_turn(main, limit)  # 6
 
     target = min(int(_cfg(cfg, "min_results")), limit)  # 7
     weak_rows = []

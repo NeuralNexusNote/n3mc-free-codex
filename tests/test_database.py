@@ -24,6 +24,10 @@ class TestSchema:
     def test_tables_created(self, conn):
         assert {"memories", "memories_fts", "memories_fts_bi", "memories_vec", "meta"} <= _tables(conn)
 
+    def test_memories_columns_match_original_free(self, conn):
+        assert _cols(conn) == ["id", "content", "timestamp", "owner_id", "local_id", "agent_name",
+                               "session_id", "turn_id"]
+
     def test_migrate_idempotent(self, conn):
         before = _cols(conn)
         init_db(conn)

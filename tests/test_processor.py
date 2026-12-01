@@ -12,6 +12,44 @@ from n3memorycore_free_codex.core.database import insert_memory_once, check_exac
 from tests.conftest import ts_days_ago, use_model
 
 
+@pytest.mark.parametrize("text", [
+    "".join(f"- item {i:02} is described here.\n    indented detail {i:02}.\n" for i in range(12)),
+    "".join(f"column {i:02}\tvalue {i:02}\r\n" for i in range(60)),
+    "A" * 300 + "\n\n\n\n" + "B" * 300,
+    "x" * 10 + "\n\n" + "y" * 400,
+])
+def test_chunks_preserve_order_and_original_whitespace(text):
+    chunks = processor.chunk_text(text)
+    assert len(chunks) > 1
+    end = 0
+    for chunk in chunks:
+        assert chunk.strip() and len(chunk) <= 400
+        start = max(0, end - 40)
+        assert chunk == text[start:start + len(chunk)]
+        assert start + len(chunk) > end
+        end = start + len(chunk)
+    assert end == len(text)
+
+
+@pytest.mark.parametrize("text,width,overlap,first", [
+    ("One.\r\n\r\nNext sentence. Another.", 16, 4, "One.\r\n\r\n"),
+    ("A.b! next part.", 9, 2, "A.b!"),
+    ("一。二！三？四五六", 5, 1, "一。二！"),
+    ("abcdef", 3, 1, "abc"),
+    ("abc", 1, 40, "a"),
+])
+def test_chunk_boundary_priority_and_small_limits(text, width, overlap, first):
+    chunks = processor.chunk_text(text, max_chars=width, overlap=overlap)
+    assert chunks[0] == first
+    assert all(chunk in text and len(chunk) <= width for chunk in chunks)
+
+
+def test_blank_windows_are_omitted_before_numbering():
+    chunks = processor.chunk_text("A" + " " * 8 + "B", max_chars=2, overlap=0)
+    assert processor.add_chunk_prefixes(chunks, "user") == ["[user 1/2] A ", "[user 2/2]  B"]
+    assert processor.chunk_text("\t  short\r\n") == ["\t  short\r\n"]
+
+
 @pytest.mark.parametrize("query,related,answer", [
     ("閲覧室の開館時刻は？", "閲覧室の講演は午後2時です。", "閲覧室は午前9時に開館します。"),
     ("Who designed the annex?", "Mira photographed the annex.", "The annex was designed by Mira."),

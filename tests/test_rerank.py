@@ -68,14 +68,14 @@ def test_long_query_keeps_first_and_last_halves():
     assert processor.rerank_query_text("short", 300) == "short"
 
 
-def test_hybrid_search_uses_the_rerank_and_off_is_the_specification(conn, monkeypatch):
+def test_hybrid_search_reranks_only_when_enabled(conn, monkeypatch):
     texts = {"[user] first topic": basis(0), "[user] second topic": vec_with_cos(0.9)}
     use_model(monkeypatch, FakeModel(mapping={"query: topic": basis(0), **{"passage: " + k: v for k, v in texts.items()}}))
     for i, (t, v) in enumerate(texts.items()):
         insert_memory_once(conn, "id%d" % i, t, ts_days_ago(0), "o", embedding=v, turn_id="t%d" % i)
     rr = FakeReranker({"second topic": 10.0})
     monkeypatch.setattr(processor, "get_reranker", lambda: rr)
-    base = {"vector_min_cos": 0.5, "min_score": 0.0, "kw_only_min_terms": 0, "fts_stopwords": False}
+    base = {"vector_min_cos": 0.5, "min_score": 0.0}
     on = processor.hybrid_search(conn, "topic", {**base, "rerank_enabled": True, "rerank_alpha": 0.9},
                                  query_vec=basis(0))
     off = processor.hybrid_search(conn, "topic", {**base, "rerank_enabled": False}, query_vec=basis(0))
@@ -84,7 +84,7 @@ def test_hybrid_search_uses_the_rerank_and_off_is_the_specification(conn, monkey
     assert len(rr.calls) == 1
 
 
-def test_config_defaults_and_spec_settings():
+def test_rerank_and_evidence_defaults_and_validation():
     d = n3memorycore_free_codex_defaults()
     assert d["rerank_enabled"] is True and d["rerank_model"] == processor.DEFAULT_RERANK_MODEL
     assert d["vector_min_cos"] == 0.85
@@ -127,7 +127,7 @@ def _two_rows(conn, monkeypatch):
                                               **{"passage: " + k: v for k, v in texts.items()}}))
     for i, (t, v) in enumerate(texts.items()):
         insert_memory_once(conn, "id%d" % i, t, ts_days_ago(0), "o", embedding=v, turn_id="t%d" % i)
-    return {"vector_min_cos": 0.5, "min_score": 0.0, "kw_only_min_terms": 0, "fts_stopwords": False,
+    return {"vector_min_cos": 0.5, "min_score": 0.0,
             "min_results": 3, "rerank_enabled": True}
 
 

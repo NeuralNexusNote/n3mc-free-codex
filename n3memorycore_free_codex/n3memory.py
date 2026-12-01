@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import datetime as _datetime
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -144,7 +145,6 @@ _CONFIG_RANGES = {
     "evidence_min_rerank_latin": ("num", 0, True, 1),
 }
 
-AGENT_NAME = "codex"
 
 HTTP_TIMEOUT = 30
 HEALTH_TIMEOUT = 5
@@ -469,6 +469,21 @@ def _valid_id(v):
     return isinstance(v, str) and v.strip() != ""
 
 
+def _with_valid_ids(obj):
+    new = dict(obj)
+    if not (_valid_id(new.get("owner_id")) and _valid_id(new.get("local_id"))):
+        db_owner, db_local = _recover_ids_from_db()
+        if not _valid_id(new.get("owner_id")):
+            new["owner_id"] = db_owner or str(uuid.uuid4())
+        if not _valid_id(new.get("local_id")):
+            new["local_id"] = db_local or str(uuid.uuid4())
+    return new
+
+
+def _invalid_config_keys(obj):
+    return [key for key, value in obj.items() if not _config_value_ok(key, value)]
+
+
 def _fill_missing(obj):
     """Fill IDs (under the lock, re-reading the file) and missing default keys. Returns (obj, raw)."""
     need_ids = not (_valid_id(obj.get("owner_id")) and _valid_id(obj.get("local_id")))
@@ -480,13 +495,9 @@ def _fill_missing(obj):
             state, raw, again = _read_config_file()
             if state == "ok":
                 obj = again
-        new = dict(obj)
-        if not (_valid_id(new.get("owner_id")) and _valid_id(new.get("local_id"))):
-            db_owner, db_local = _recover_ids_from_db()
-            if not _valid_id(new.get("owner_id")):
-                new["owner_id"] = db_owner or str(uuid.uuid4())
-            if not _valid_id(new.get("local_id")):
-                new["local_id"] = db_local or str(uuid.uuid4())
+                if _invalid_config_keys(obj):
+                    return _with_valid_ids(obj), raw
+        new = _with_valid_ids(obj)
         for k, v in DEFAULT_CONFIG.items():
             if k not in new:
                 new[k] = v
@@ -540,23 +551,17 @@ def _load_config():
     if state == "missing":  # pragma: no cover - created and removed repeatedly
         raise RuntimeError(f"{CONFIG_FILE} could not be created")
     missing_keys = [k for k in DEFAULT_CONFIG if k not in obj]
-    if missing_keys or not (_valid_id(obj.get("owner_id")) and _valid_id(obj.get("local_id"))):
+    if _invalid_config_keys(obj):
+        obj = _with_valid_ids(obj)
+    elif missing_keys or not (_valid_id(obj.get("owner_id")) and _valid_id(obj.get("local_id"))):
         try:
             obj, raw = _fill_missing(obj)
         except OSError as e:
             _err(f"N3MC: {CONFIG_FILE} could not be updated ({type(e).__name__}: {e})")
-            if not _valid_id(obj.get("owner_id")) or not _valid_id(obj.get("local_id")):
-                db_owner, db_local = _recover_ids_from_db()
-                obj = dict(obj)
-                obj.setdefault("owner_id", db_owner or str(uuid.uuid4()))
-                obj.setdefault("local_id", db_local or str(uuid.uuid4()))
+            obj = _with_valid_ids(obj)
     cfg = dict(DEFAULT_CONFIG)
-    bad = []
-    for k, v in obj.items():
-        if k in DEFAULT_CONFIG and DEFAULT_CONFIG[k] is not None and not _config_value_ok(k, v):
-            bad.append(k)
-            continue
-        cfg[k] = v
+    bad = _invalid_config_keys(obj)
+    cfg.update((k, v) for k, v in obj.items() if k not in bad)
     _clear_notice("config_unreadable")
     if bad:
         _notify("config_type", f"{CONFIG_FILE}: these settings have a wrong type or a value out of range and "
@@ -1392,7 +1397,7 @@ def run_repair(conn, cfg, max_records=None, errors=None) -> int:
             conn.execute("BEGIN IMMEDIATE")
             for r in rows:
                 cur = conn.execute("SELECT id, content FROM memories WHERE rowid = ?", (r["rowid"],)).fetchone()
-                if not cur or (cur[0] != r["id"] and cur[1] != r["content"]):
+                if not cur or (cur[0] != r["id"] or cur[1] != r["content"]):
                     continue
                 rowid, content = r["rowid"], cur[1]
                 touched = False
@@ -1892,7 +1897,7 @@ def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn
             if status in ("ok", "skipped"):
                 _clear_notice("save_failed")
                 return status, result.get("reason") if status == "skipped" else None
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
             pass
     if target:
         _err("N3MC: could not save to the verified connected memory server")
@@ -1961,7 +1966,7 @@ def _search_output(query, cfg, server_ok, session_id=None, since=None, until=Non
                           "pairs_incomplete": incomplete}
             return sanitize_surrogates(render_memory_context(
                 query, renderable, notices, cfg["pair_dedupe_enabled"], connected=bool(target)))
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
             pass
     reason = "the connected memory server could not be queried" if target else (_NO_SERVER_REASON or "server unavailable")
     return render_placeholder(f"_(memory search unavailable: {reason})_", notices)
@@ -1972,7 +1977,7 @@ def _hook_repair():
         result = _post("/repair", {"max_records": HOOK_REPAIR_MAX}, timeout=8)
         if result.get("status") == "ok" and result.get("count"):
             _err(f"N3MC: Repaired {result['count']} record(s)")
-    except (OSError, ValueError, AttributeError) as e:
+    except (OSError, ValueError, AttributeError, http.client.HTTPException) as e:
         _err(f"N3MC: pre-search repair could not finish ({type(e).__name__})")
 
 
@@ -1988,7 +1993,7 @@ def _audit_guard():
             break
         except FileExistsError:
             try:
-                if time.time() - os.stat(lock).st_mtime > 120:
+                if time.time() - os.stat(lock).st_mtime > AUDIT_LOCK_MAX_AGE:
                     os.unlink(lock)
                     continue
             except FileNotFoundError:
@@ -2003,6 +2008,7 @@ def _audit_guard():
 
 
 BUSY_AUDIT_SECONDS = 10
+AUDIT_LOCK_MAX_AGE = 60
 
 
 def _rotate_audit():
@@ -2013,10 +2019,28 @@ def _rotate_audit():
         pass
 
 
+def _prune_audit_receipts(cutoff):
+    receipts = pathlib.Path(MEMORY_DIR) / "audit_seen"
+    if not receipts.is_dir():
+        return
+    for shard in receipts.iterdir():
+        if not re.fullmatch(r"[0-9a-f]{2}", shard.name) or shard.is_symlink() or not shard.is_dir():
+            continue
+        for receipt in shard.iterdir():
+            if not re.fullmatch(r"[0-9a-f]{62}", receipt.name) or receipt.is_symlink():
+                continue
+            try:
+                if receipt.is_file() and receipt.stat().st_mtime < cutoff:
+                    receipt.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+
+
 def cmd_stop():
     with _audit_guard():
         _rotate_audit()
         cutoff = time.time() - TURN_FILE_MAX_AGE
+        _prune_audit_receipts(cutoff)
         for marker in pathlib.Path(MEMORY_DIR).glob("skip_*"):
             try:
                 if re.fullmatch(r"skip_[0-9a-f]{64}", marker.name) and marker.stat().st_mtime < cutoff:
@@ -2170,7 +2194,7 @@ def cmd_repair():
         count = response["count"]
         if response["status"] != "ok" or type(count) is not int or count < 0:
             raise ValueError("unexpected repair response")
-    except (OSError, ValueError, TypeError, KeyError) as e:
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as e:
         _err(f"N3MC: --repair failed ({e})")
         return 1
     if count > 0:
