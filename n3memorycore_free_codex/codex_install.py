@@ -1,131 +1,122 @@
-"""Register this edition's hooks without altering other Codex handlers."""
+"""Install the two Codex handlers in the user's hook registry."""
 import base64
 import json
 import os
 import re
 import shlex
-import shutil
 import sys
-from contextlib import suppress
-from datetime import datetime
+import tempfile
+import time
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-_EVENTS = {'UserPromptSubmit': '--prompt', 'Stop': '--stop'}
-_POWERSHELL_PREFIX = 'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '
+EVENT_FLAGS = {"UserPromptSubmit": "--prompt", "Stop": "--stop"}
+MODULE = "n3memorycore_free_codex.codex_entry"
+STATUS = "N3MC-Free-Codex memory"
+_OWN_MODULE = re.compile(r"(?<![\w.])(?:n3memorycore_free_codex|n3memorycore)\.codex_entry(?![\w.])")
 
 
-def hooks_path() -> str:
-    override = os.environ.get('N3MC_CODEX_HOOKS_PATH')
+def hooks_path():
+    override = os.environ.get("N3MC_CODEX_HOOKS_PATH")
     if override:
-        return os.path.expanduser(override)
-    home = os.environ.get('CODEX_HOME') or '~/.codex'
-    return str(Path(home).expanduser() / 'hooks.json')
+        return Path(override).expanduser().resolve()
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return (home / "hooks.json").expanduser().resolve()
 
 
-def _command(flag: str) -> str:
-    python = sys.executable
-    if os.name == 'nt':
-        return _windows_command(python, flag)
-    return f'{shlex.quote(python)} -I -m n3memorycore_free_codex.codex_entry {flag}'
+def handler_command(flag, executable=None, *, windows=None):
+    executable = str(executable or Path(sys.executable).absolute())
+    windows = os.name == "nt" if windows is None else windows
+    if not windows:
+        return f"{shlex.quote(executable)} -I -m {MODULE} {flag}"
+    if re.fullmatch(r"[\w.:\\/-]+", executable):
+        return f"{executable} -I -m {MODULE} {flag}"
+    quoted = executable.replace("'", "''")
+    script = f"& '{quoted}' -I -m {MODULE} {flag}; exit $LASTEXITCODE"
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    return f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
 
 
-def _windows_command(python: str, flag: str) -> str:
-    if re.fullmatch(r'[A-Za-z0-9_:/\\.-]+', python):
-        # A quoted executable expression needs a call operator in PowerShell.
-        # A plain absolute path works in both PowerShell and cmd.exe.
-        return f'{python} -I -m n3memorycore_free_codex.codex_entry {flag}'
-    literal = python.replace("'", "''")
-    script = f"& '{literal}' -I -m n3memorycore_free_codex.codex_entry {flag}; exit $LASTEXITCODE"
-    encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
-    return _POWERSHELL_PREFIX + encoded
-
-
-def _owned(handler: object, flag: str) -> bool:
-    if not isinstance(handler, dict) or handler.get('type') != 'command':
+def _owns_handler(handler, flag):
+    if not isinstance(handler, dict) or handler.get("type") != "command":
         return False
-    command = handler.get('command')
+    command = handler.get("command")
     if not isinstance(command, str):
         return False
-    arguments = rf'-m\s+(?:n3memorycore_free_codex|n3memorycore)\.codex_entry\s+{re.escape(flag)}'
-    if command.startswith(_POWERSHELL_PREFIX):
+    encoded = re.search(r"(?i)(?:^|\s)-EncodedCommand\s+([A-Za-z0-9+/=]+)\s*$", command)
+    if encoded:
         try:
-            script = base64.b64decode(command[len(_POWERSHELL_PREFIX):], validate=True).decode('utf-16le')
-        except ValueError:
+            command = base64.b64decode(encoded[1], validate=True).decode("utf-16le")
+        except (ValueError, UnicodeError):
             return False
-        return bool(re.fullmatch(rf"& '(?:[^']|'')+' -I {arguments}; exit \$LASTEXITCODE", script))
-    return bool(re.fullmatch(
-        rf'\s*(?:"[^"]+"|\'[^\']+\'|[^\s]+)\s+(?:-I\s+)?{arguments}\s*', command))
+    return bool(re.search(r"(?<!\S)-m\s+", command) and _OWN_MODULE.search(command)
+                and re.search(r"(?<![\w-])" + flag + r"(?![\w-])", command))
 
 
-def merge_hooks(document: dict) -> dict:
+def _merge(document, commands):
     if not isinstance(document, dict):
-        raise ValueError('hooks.json must contain a JSON object')
-    hooks = document.setdefault('hooks', {})
+        raise ValueError("hooks.json must contain a JSON object")
+    hooks = document.setdefault("hooks", {})
     if not isinstance(hooks, dict):
-        raise ValueError('hooks must be a JSON object')
-    for event, flag in _EVENTS.items():
-        groups = hooks.get(event, [])
-        if not isinstance(groups, list):
-            raise ValueError(f'hooks.{event} must be an array')
-        kept = []
-        for group in groups:
-            handlers = group.get('hooks') if isinstance(group, dict) else None
-            if not isinstance(handlers, list):
-                kept.append(group)
-                continue
-            others = [handler for handler in handlers if not _owned(handler, flag)]
-            if others or not handlers:
-                kept.append({**group, 'hooks': others})
-        kept.append({'hooks': [{
-            'type': 'command',
-            'command': _command(flag),
-            'timeout': 120,
-            'statusMessage': 'N3MC-Free-Codex memory',
-        }]})
-        hooks[event] = kept
-    return document
+        raise ValueError("hooks.json 'hooks' must be a JSON object")
+    for event, flag in EVENT_FLAGS.items():
+        blocks = hooks.setdefault(event, [])
+        if not isinstance(blocks, list):
+            raise ValueError(f"hooks.json {event} must be a JSON array")
+        new_handler = {"type": "command", "command": commands[flag],
+                       "timeout": 120, "statusMessage": STATUS}
+        merged = []
+        added = False
+        for block in blocks:
+            if not isinstance(block, dict) or not isinstance(block.get("hooks"), list):
+                raise ValueError(f"hooks.json {event} contains an invalid hook block")
+            handlers = []
+            for handler in block["hooks"]:
+                if not _owns_handler(handler, flag):
+                    handlers.append(handler)
+                elif not added and not block.get("matcher"):
+                    handlers.append({**handler, **new_handler})
+                    added = True
+            if handlers or not block["hooks"]:
+                merged.append({**block, "hooks": handlers})
+        if not added:
+            merged.append({"hooks": [new_handler]})
+        hooks[event] = merged
 
 
-def install() -> int:
-    path = Path(hooks_path())
-    temporary = None
-    try:
+def register_hooks():
+    path = hooks_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".n3mc.lock")
+    deadline = time.monotonic() + 5
+    while True:
         try:
-            original = path.read_bytes()
-        except FileNotFoundError:
-            original = None
-        after = merge_hooks(json.loads(original) if original is not None else {})
-        if original is not None and after == json.loads(original):
-            print(f'Already registered: {path}')
-            return 0
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode='w', encoding='utf-8', newline='\n',
-                                dir=path.parent, prefix='.n3mc-', delete=False) as file:
-            temporary = Path(file.name)
-            json.dump(after, file, ensure_ascii=False, indent=2)
-            file.write('\n')
-            file.flush()
-            os.fsync(file.fileno())
-
-        current = path.read_bytes() if path.exists() else None
-        if current != original:
-            raise ValueError('hooks.json changed during registration; retry')
-        if original is not None:
-            stamp = datetime.now().strftime('%Y%m%d%H%M%S%f')
-            backup = path.with_name(f'{path.name}.bak-n3mc-{stamp}')
-            shutil.copy2(path, backup)
-            print(f'Backup: {backup}')
-        os.replace(temporary, path)
-        temporary = None
-    except (OSError, ValueError) as exc:
-        print(f'Cannot update {path}: {exc}', file=sys.stderr)
-        return 1
+            with lock.open("xb"):
+                pass
+            break
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"another hooks registration holds {lock}")
+            time.sleep(0.05)
+    staging = None
+    try:
+        raw = path.read_bytes() if path.exists() else None
+        document = json.loads(raw.decode("utf-8-sig")) if raw is not None else {}
+        before = json.dumps(document, ensure_ascii=False, sort_keys=True)
+        _merge(document, {flag: handler_command(flag) for flag in EVENT_FLAGS.values()})
+        if raw is not None and before == json.dumps(document, ensure_ascii=False, sort_keys=True):
+            return path, False
+        if raw is not None:
+            backup = path.with_name(f"{path.name}.{time.time_ns()}.bak")
+            with backup.open("xb") as stream:
+                stream.write(raw)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as handle:
+            staging = Path(handle.name)
+            handle.write((json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staging, path)
+        return path, True
     finally:
-        if temporary is not None:
-            with suppress(OSError):
-                temporary.unlink(missing_ok=True)
-    print(f'Codex hooks registered: {path}')
-    print('Review and trust the two N3MC-Free-Codex handlers in Codex Settings → Hooks or CLI /hooks.')
-    return 0
+        if staging is not None:
+            staging.unlink(missing_ok=True)
+        lock.unlink(missing_ok=True)

@@ -1,24 +1,22 @@
-"""Choose the project label forwarded to the connected memory server."""
+"""Project labels for connected Pro records."""
 import os
 import subprocess
 from pathlib import Path
 
 
-def detect_project(cwd=None):
-    directory = cwd or os.getcwd()
+def project_name(cwd):
+    if not isinstance(cwd, str) or not cwd.strip():
+        return None
+    path = Path(cwd)
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            cwd=directory,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            encoding="utf-8",
-            check=True,
-            timeout=2,
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        git = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace", timeout=2, check=False, **options,
         )
-        root = Path(result.stdout.rstrip("\r\n")).name
-        if root:
-            return root
-    except (OSError, subprocess.SubprocessError, ValueError):
+        if git.returncode == 0 and git.stdout.strip():
+            path = Path(git.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
         pass
-    return Path(os.path.abspath(directory)).name or None
+    return path.name or None
