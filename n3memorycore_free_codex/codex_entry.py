@@ -135,11 +135,12 @@ def handle(event, stream=None):
         if prompt and audit_warning:
             _json_output({"systemMessage": audit_warning})
         return 0
+    search = None
+    failed = False
     try:
         cfg = nm._load_config()
         target = nm._connected_target(cfg)
         server_ok = False if target else nm.ensure_server(cfg)
-        search = None
         if prompt:
             try:
                 if target is None and server_ok and nm._FOREIGN_SERVER_ROOT is None:
@@ -153,22 +154,23 @@ def handle(event, stream=None):
         prefix = "user" if prompt else "claude"
         chunks = nm.add_chunk_prefixes(nm.chunk_text(nm.purify_text(text)), prefix)
         project = project_name(payload.get("cwd")) if target else None
-        failed = False
         for chunk in chunks:
             status, _ = nm._save_record(chunk, cfg, server_ok, agent_name="codex", session_id=sid,
                                         turn_id=tid, target=target, project=project)
             failed = status == "error" or failed
-        if prompt:
-            output = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": search}}
-            warnings = [message for message in (audit_warning, nm.FATAL_WARNING if failed else None) if message]
-            if warnings:
-                output["systemMessage"] = "\n".join(warnings)
-            _json_output(output)
-        elif failed:
-            print(nm.FATAL_WARNING, file=sys.stderr)
-            return 1
     except Exception as e:
         print(f"N3MC: {event} could not finish ({type(e).__name__})", file=sys.stderr)
+        if search is None:
+            return 1
+        failed = True
+    if prompt:
+        output = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": search}}
+        warnings = [message for message in (audit_warning, nm.FATAL_WARNING if failed else None) if message]
+        if warnings:
+            output["systemMessage"] = "\n".join(warnings)
+        _json_output(output)
+    elif failed:
+        print(nm.FATAL_WARNING, file=sys.stderr)
         return 1
     return 0
 

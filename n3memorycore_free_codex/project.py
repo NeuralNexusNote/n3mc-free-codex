@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def project_name(cwd):
-    if not isinstance(cwd, str) or not cwd.strip():
+    if not isinstance(cwd, str) or not cwd.strip() or "\0" in cwd:
         return None
     path = Path(cwd)
     try:

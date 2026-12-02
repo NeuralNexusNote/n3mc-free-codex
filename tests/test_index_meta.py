@@ -104,7 +104,7 @@ class TestReembed:
         assert get_vector(c, 1)[:2] == [1.0, 0.0]
         c.close()
 
-    @pytest.mark.parametrize("cursor", ["invalid", b"123"])
+    @pytest.mark.parametrize("cursor", ["invalid", b"123", "2", "9223372036854775807"])
     def test_invalid_resume_metadata_leaves_server_and_index_untouched(self, conn, monkeypatch, cfg, capsys, cursor):
         add(conn, "kept", basis(0))
         set_meta(conn, "reembed_model", cfg["embed_model"])
@@ -118,6 +118,37 @@ class TestReembed:
         assert "invalid resume metadata" in capsys.readouterr().err
         assert get_meta(conn, "reembed_cursor") == cursor
         assert get_vector(conn, 1)[:2] == [1.0, 0.0]
+
+    @pytest.mark.parametrize("shutdown_ok", [True, False])
+    def test_reembed_stops_own_server_on_previous_port_and_ignores_foreign_server(
+            self, conn, cfg, monkeypatch, capsys, shutdown_ok):
+        add(conn, "keep original until the old server stops", basis(0))
+        port = cfg["server_port"]
+        old_port = port + 1
+        health = {port: {"root": "foreign"}, old_port: {"root": n3memory.HOME_DIR}}
+        requests = []
+        monkeypatch.setattr(n3memory, "_read_pid_file", lambda: (True, 123, 0))
+        monkeypatch.setattr(n3memory, "_listening_ports", lambda pid: {old_port})
+        monkeypatch.setattr(n3memory, "_health", lambda p: health.get(p))
+
+        def shutdown(p):
+            requests.append(p)
+            if shutdown_ok:
+                health.pop(p)
+            return shutdown_ok
+
+        monkeypatch.setattr(n3memory, "_request_shutdown", shutdown)
+        use_model(monkeypatch, FakeModel())
+        assert n3memory.cmd_reembed() == (0 if shutdown_ok else 1)
+        assert requests == [old_port] and port in health
+        captured = capsys.readouterr()
+        if shutdown_ok:
+            assert "Re-embedded 1 record" in captured.out
+            assert get_vector(conn, 1)[:2] != [1.0, 0.0]
+        else:
+            assert "could not be stopped" in captured.err and captured.out == ""
+            assert get_vector(conn, 1)[:2] == [1.0, 0.0]
+            assert get_meta(conn, "reembed_cursor") is None
 
     def test_reembed_replaces_vectors_with_the_configured_model(self, conn, monkeypatch, isolate, cfg, capsys):
         for i in range(3):

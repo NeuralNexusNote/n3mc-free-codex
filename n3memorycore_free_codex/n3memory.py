@@ -1460,9 +1460,16 @@ def cmd_reembed() -> int:
             _err("N3MC: --reembed: invalid resume metadata")
             return 1
         cursor = int(raw_cursor or 0)
-        port = _current_port(cfg)
-        h = _health(port)
-        if h and h.get("root") and _same_path(h["root"], HOME_DIR):
+        if raw_cursor is not None and conn.execute(
+                "SELECT 1 FROM memories WHERE rowid = ?", (cursor,)).fetchone() is None:
+            _err("N3MC: --reembed: invalid resume metadata (resume row is missing)")
+            return 1
+        _, pid, _ = _read_pid_file()
+        ports = {_current_port(cfg)} | _listening_ports(pid)
+        for port in sorted(ports):
+            h = _health(port)
+            if not h or not h.get("root") or not _same_path(h["root"], HOME_DIR):
+                continue
             try:
                 stopped = bool(_request_shutdown(port)) and _wait_port_free(port)
             except Exception:  # noqa: BLE001
@@ -1520,7 +1527,7 @@ def cmd_reembed() -> int:
 # ---------------------------------------------------------------------------
 
 _TIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?"
-                      r"(Z|[+-]\d{2}:?\d{2})?$")
+                      r"(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$")
 
 
 def _astimezone_utc(dt):
@@ -1561,12 +1568,12 @@ def _parse_time_bound(value, is_until=False):
 def _parse_bounds(since, until):
     """(since, until) as UTC strings; raises ValueError with the message to print."""
     s = u = None
-    if since:
+    if since is not None:
         try:
             s = _parse_time_bound(since, False)
         except ValueError:
             raise ValueError(f"--since: cannot read '{since}' (use 2026-11-13 or 2026-11-13T09:00)")
-    if until:
+    if until is not None:
         try:
             u = _parse_time_bound(until, True)
         except ValueError:

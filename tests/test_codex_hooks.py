@@ -434,6 +434,45 @@ def test_foreign_target_is_never_used(monkeypatch, paths):
     assert not (paths["mem"] / "n3memory.db").exists()
 
 
+def test_invalid_project_path_keeps_connected_search_and_save(monkeypatch, paths, capsys):
+    cfg = dict(nm._load_config(), connect_server_port=18525, connect_server_root=str(paths["tmp"]))
+    monkeypatch.setattr(nm, "_load_config", lambda: cfg)
+    monkeypatch.setattr(nm, "_health", lambda port: {"root": str(paths["tmp"])})
+    calls = []
+
+    def post(path, body, **kwargs):
+        calls.append((path, body))
+        if path == "/search":
+            return {"results": [{"content": "stored answer", "score": 0.9, "timestamp": "2026-12-01"}]}
+        return {"status": "ok"}
+
+    monkeypatch.setattr(nm, "_post", post)
+    assert emit("UserPromptSubmit", "test query", cwd="folder\0invalid") == 0
+    output = json.loads(capsys.readouterr().out)
+    assert "stored answer" in output["hookSpecificOutput"]["additionalContext"]
+    assert [path for path, _ in calls] == ["/search", "/buffer"]
+    assert "project" not in calls[1][1]
+    assert "systemMessage" not in output
+
+
+def test_unexpected_save_exception_still_returns_recalled_context(monkeypatch, capsys):
+    monkeypatch.setattr(nm, "ensure_server", lambda cfg: True)
+    monkeypatch.setattr(nm, "_post", lambda *a, **k: {
+        "results": [{"content": "stored answer", "score": 0.9, "timestamp": "2026-12-01"}],
+    })
+
+    def fail_save(*args, **kwargs):
+        raise OSError("test storage failure")
+
+    monkeypatch.setattr(nm, "_save_record", fail_save)
+    assert emit("UserPromptSubmit", "test query") == 0
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)
+    assert "stored answer" in output["hookSpecificOutput"]["additionalContext"]
+    assert output["systemMessage"] == nm.FATAL_WARNING
+    assert "OSError" in captured.err
+
+
 def test_search_render_failure_still_saves_prompt(monkeypatch, capsys):
     monkeypatch.setattr(nm, "ensure_server", lambda cfg: True)
     saved = []

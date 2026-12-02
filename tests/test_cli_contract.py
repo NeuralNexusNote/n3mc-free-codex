@@ -24,6 +24,22 @@ def test_empty_jsonl(args, capsys):
     assert out.out == "" and "Total: 0 records" in out.err
 
 
+@pytest.mark.parametrize("command", [["--search", "query"], ["--list"]])
+@pytest.mark.parametrize("flag,value", [
+    ("--since", ""), ("--until", ""), ("--since", "2026-12-01T09:00+09:60"),
+    ("--until", "2026-12-01T09:00-0061"),
+])
+def test_explicit_invalid_time_bounds_fail_before_access(command, flag, value, monkeypatch, capsys):
+    def unexpected(*args):
+        pytest.fail("invalid CLI bounds reached config or the database")
+    monkeypatch.setattr(nm, "_load_config", unexpected)
+    monkeypatch.setattr(nm, "_open_existing_db", unexpected)
+    assert nm.main([*command, flag, value]) == 2
+    out = capsys.readouterr()
+    assert not out.out
+    assert f"{flag}: cannot read" in out.err
+
+
 def test_buffer_empty_agent_and_jsonl(monkeypatch, capsys):
     monkeypatch.setattr(nm, "ensure_server", lambda cfg: False)
     assert nm.main(["--buffer", "日本語\nand text", "--agent-id", ""]) == 0
