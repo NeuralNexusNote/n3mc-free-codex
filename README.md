@@ -18,7 +18,7 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
 If Codex asks you to restart, follow its steps. When you have trusted the hooks, go back to the setup chat and send "I restarted and trusted both hooks." Codex runs the tests, including saving in a new chat and recall from another chat, and reports the results in the **Evidence Report**.
 
 Memory works from the next chat. The first run
-downloads the search model (about 1.1 GB) once. Details: [Setup](#setup).
+downloads the search model (about 1.1 GB, plus a small reranking model of about 150 MB) once. Details: [Setup](#setup).
 To install from the repository's code instead (bonus), see [Method B: Install the reference build (bonus)](#method-b-install-the-reference-build-bonus).
 
 **If this is your first time:** when setup is done, start a new chat in the same project and say "We chose blue for the prototype cover." Open one more new chat and ask "Which color did we choose for the prototype cover?", then check the answer and the recalled record. The generated code and `tests/` are also used when you upgrade to Pro later.
@@ -186,7 +186,7 @@ An AI that remembers you is convenient, but it is natural to ask where those mem
 
 What does go over the network:
 
-- **The embedding model download** — On the first search, `intfloat/multilingual-e5-base` (about 1.1 GB) is downloaded from Hugging Face. After that, the Hugging Face library may still check for model updates when the model loads; set `HF_HUB_OFFLINE=1` to stop this once the model is downloaded.
+- **The embedding model download** — On the first search, `intfloat/multilingual-e5-base` (about 1.1 GB) is downloaded from Hugging Face. The first search also downloads a small reranking model, `hotchpotch/japanese-reranker-xsmall-v2` (about 150 MB); search still works if that download fails. After that, the Hugging Face library may still check for model updates when the model loads; set `HF_HUB_OFFLINE=1` to stop this once the model is downloaded.
 - **What Codex reads** — The memories recalled for a turn are added to that turn's prompt, so they are sent to OpenAI together with your message, as everything you type into Codex is. N3MC does not upload your memory database anywhere, but the parts Codex uses in a turn are part of that conversation.
 
 When you connect to an original Free/Pro, the memory is stored on that server. The Codex-side audit log stays on your PC.
@@ -264,7 +264,7 @@ python -m pip install -e ".[test]"
 
 With the editable install, the hooks run the code from that folder: deleting or moving it later stops the memory.
 
-Requirements: Python 3.10+. The first run downloads the embedding model (`intfloat/multilingual-e5-base`, about 1.1 GB) — expect a one-time delay of several minutes, depending on your connection.
+Requirements: Python 3.10+. The first run downloads the embedding model (`intfloat/multilingual-e5-base`, about 1.1 GB) and a small reranking model (`hotchpotch/japanese-reranker-xsmall-v2`, about 150 MB) — expect a one-time delay of several minutes, depending on your connection.
 
 #### 2. Connect to Codex
 
