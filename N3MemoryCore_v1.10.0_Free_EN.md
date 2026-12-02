@@ -140,7 +140,7 @@ Implement local, durable episodic memory for Codex. Keep conversation text as sp
 | Data root override | `N3MC_HOME` | `N3MC_FREE_CODEX_HOME` |
 | Default loopback port | `18520` | `18526` |
 | Hook status message | `—` | `N3MC-Free-Codex memory` |
-| Version | `1.9.1` | `1.10.0` |
+| Version | `1.9.4` | `1.10.0` |
 
 ```text
 n3mc-free-codex/
