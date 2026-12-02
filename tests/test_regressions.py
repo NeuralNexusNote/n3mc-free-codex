@@ -1270,6 +1270,24 @@ class TestModelRetry:
         cfg = n3memory._load_config()
         assert cfg["embed_model"] == processor._configured_model == "intfloat/multilingual-e5-base"
 
+    def test_failed_model_does_not_delay_switch_to_another_model(self, monkeypatch):
+        monkeypatch.setattr(processor, "_model", None)
+        monkeypatch.setattr(processor, "_model_name", None)
+        monkeypatch.setattr(processor, "_model_failures", {})
+        available = object()
+
+        def load(name):
+            if name == "unavailable/model":
+                raise OSError("offline")
+            return available
+
+        monkeypatch.setattr(processor, "_load_model", load)
+        with pytest.raises(OSError):
+            processor.get_model("unavailable/model")
+        assert processor.get_model("cached/model") is available
+        with pytest.raises(RuntimeError, match="unavailable"):
+            processor.get_model("unavailable/model")
+
 
 class TestPackaging:
     def test_psutil_is_a_declared_dependency(self):

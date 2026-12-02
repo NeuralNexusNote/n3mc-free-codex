@@ -141,7 +141,7 @@ def isolate(tmp_path, monkeypatch):
                                                      "session_id": "server-session", "uvicorn": None})
     monkeypatch.setattr(processor, "_model", None)
     monkeypatch.setattr(processor, "_model_name", None)
-    monkeypatch.setattr(processor, "_model_failed_at", None)
+    monkeypatch.setattr(processor, "_model_failures", {})
     monkeypatch.setattr(processor, "_configured_model", MODEL_NAME)
     monkeypatch.setattr(processor, "_load_model", _no_model)
     monkeypatch.setattr(processor, "_reranker", None)

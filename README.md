@@ -1,4 +1,4 @@
-# N3MemoryCore Free for Codex (n3mc-free-codex) v1.9.1
+# N3MemoryCore Free for Codex (n3mc-free-codex) v1.10.0
 
 **Give Codex a memory that does not fade — free, on your own PC.**
 
@@ -10,9 +10,9 @@ the two hooks you trusted do both on every turn.
 Of the AI's memory, N3MC covers the **conversation history** layer (what was said, when, and in which conversation). It does not cover the rules that are always loaded, such as `AGENTS.md`, or connections to external tools.
 
 1. In File Explorer, create an empty folder
-2. Put the specification `N3MemoryCore_v1.9.1_Free_EN.md` into it (put nothing else in it)
+2. Put the specification `N3MemoryCore_v1.10.0_Free_EN.md` into it (put nothing else in it)
 3. In Codex, open that folder as a local workspace
-4. Send: "Implement the specification `N3MemoryCore_v1.9.1_Free_EN.md`, complete setup, and run the verification tests."
+4. Send: "Implement the specification `N3MemoryCore_v1.10.0_Free_EN.md`, complete setup, and run the verification tests."
 5. Review and trust the two hooks Codex registered, in **Settings → Hooks** (CLI: `/hooks`)
 
 If Codex asks you to restart, follow its steps. When you have trusted the hooks, go back to the setup chat and send "I restarted and trusted both hooks." Codex runs the tests, including saving in a new chat and recall from another chat, and reports the results in the **Evidence Report**.
@@ -215,8 +215,8 @@ Nothing is deleted or replaced automatically in either edition.
 
 | File | Description |
 |---|---|
-| `N3MemoryCore_v1.9.1_Free_JP.md` | Free edition (Japanese) |
-| `N3MemoryCore_v1.9.1_Free_EN.md` | Free edition (English) |
+| `N3MemoryCore_v1.10.0_Free_JP.md` | Free edition (Japanese) |
+| `N3MemoryCore_v1.10.0_Free_EN.md` | Free edition (English) |
 
 > 💡 **A note on annotations in the specification**
 > Throughout the specification file (Markdown), you'll find annotations describing the design intent behind each instruction — written to give you precise control over AI behavior. Before having Codex generate the code, take a moment to read through them. They contain more than just code: the logic behind how to work with AI effectively.
@@ -230,12 +230,12 @@ There are two ways to set it up. Method A, generating the code from the specific
 Let Codex generate the code from the specification:
 
 1. **Make a folder**: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mc-free-codex`). The code is generated in this folder and stays in use after setup; do not delete or move it later.
-2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v1.9.1_Free_EN.md` into that folder (put nothing else in it).
+2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v1.10.0_Free_EN.md` into that folder (put nothing else in it).
 3. **Open Codex in that folder**: in Codex, open that folder as a local workspace.
 4. **Ask**: send this.
 
 ```text
-Implement N3MemoryCore Free for Codex according to N3MemoryCore_v1.9.1_Free_EN.md. Complete prerequisite checks, installation, hook registration, and the tests in sections 6 and 7. After registration, show me the two hooks to review and trust. Once trusted, perform the test inputs and verification commands yourself and report the results in the Evidence Report.
+Implement N3MemoryCore Free for Codex according to N3MemoryCore_v1.10.0_Free_EN.md. Complete prerequisite checks, installation, hook registration, and the tests in sections 6 and 7. After registration, show me the two hooks to review and trust. Once trusted, perform the test inputs and verification commands yourself and report the results in the Evidence Report.
 ```
 
 Codex shows the folder and asks you once to confirm it; then it checks Python and the dependencies, writes the code, installs it and registers the hooks. It stops instead if the folder holds another project's files, so that a project of yours is not overwritten.

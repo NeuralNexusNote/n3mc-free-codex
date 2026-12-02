@@ -3,6 +3,7 @@ import math
 import re
 import sqlite3
 import sys
+import threading
 import time
 from bisect import bisect_right
 from collections import Counter
@@ -43,9 +44,8 @@ WEAK_MIN_FILTER_SCORE = 1e-6
 _model = None
 _model_name = None
 _configured_model = DEFAULT_EMBED_MODEL
-_model_failed_at = None
-_model_failed_name = None
-_model_last_error = None
+_model_failures = {}
+_model_lock = threading.Lock()
 
 
 def set_embed_model(name):
@@ -70,25 +70,29 @@ def _load_model(name):
 
 
 def get_model(name=None):
-    """Load the embedding model once. After a failure, raise at once for MODEL_RETRY_SECONDS."""
-    global _model, _model_name, _model_failed_at, _model_failed_name, _model_last_error
-    name = name or _configured_model
-    if _model is not None and _model_name == name:
-        return _model
-    if (_model_failed_at is not None and _model_failed_name == name
-            and time.monotonic() - _model_failed_at < MODEL_RETRY_SECONDS):
-        raise RuntimeError(f"embedding model unavailable (retry later): {_model_last_error}")
-    try:
-        model = _load_model(name)
-    except Exception as e:  # noqa: BLE001
-        _model_failed_at = time.monotonic()
-        _model_failed_name = name
-        _model_last_error = f"{type(e).__name__}: {e}"
-        print(f"N3MC: the embedding model {name} could not be loaded ({_model_last_error})", file=sys.stderr)
-        raise
-    _model, _model_name = model, name
-    _model_failed_at = None
-    return model
+    """Load the model lazily and apply the retry delay to that model only."""
+    global _model, _model_name
+    name = name or _current_model_name()
+    with _model_lock:
+        if _model is not None and _model_name == name:
+            return _model
+        failure = _model_failures.get(name)
+        if failure and time.monotonic() - failure[0] < MODEL_RETRY_SECONDS:
+            raise RuntimeError(f"embedding model unavailable ({failure[1]})")
+        try:
+            _model = _load_model(name)
+            _model_name = name
+            _model_failures.pop(name, None)
+            return _model
+        except Exception as e:  # noqa: BLE001
+            error = f"{type(e).__name__}: {e}"
+            _model_failures[name] = time.monotonic(), error
+            print(f"N3MC: could not load embedding model {name}: {error}", file=sys.stderr)
+            raise
+
+
+def _current_model_name():
+    return _configured_model
 
 
 def _encode(text, name=None):
