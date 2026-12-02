@@ -1,4 +1,4 @@
-# N3MemoryCore Free Codex版 v1.9.2 [Immutable Memory]
+# N3MemoryCore Free Codex版 v1.10.0 [Immutable Memory]
 > NeuralNexusNote™ 製品
 
 Codexの会話をローカルに保存し、関連する記録を呼び戻します。コマンドフックを2つ使い、単独運用の保存はSQLiteへ同期コミットします。
@@ -39,7 +39,19 @@ python -m pip install -e ".[test]"
 python -m n3memorycore_free_codex.n3memory --init
 ```
 
-5. Windows のデスクトップ版では、登録後にタスクバー右下の △（隠れているインジケーター）を開き、ChatGPT または Codex のアイコンを右クリックして「終了」を選び、アプリを開き直します。利用者はCodexの **Settings → Hooks**（CLIでは `/hooks`）でFree Codex版のフック2つを確認して信頼します。フック一覧に2件が表示されない場合は、§4のデスクトップ版の確認手順を参照します。セットアップを依頼したチャットに「再起動して、2つのフックを信頼しました」と返信すると、Codexが追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行し、新しいチャットでの自動保存とチャットをまたぐ検索を含む根拠を報告します。最初の意味検索では埋め込みモデルのダウンロードが必要な場合があります。
+5. Windows のデスクトップ版でフック登録後に再起動を案内するときは、セットアップのチャットに次の見出しと手順をそのまま表示します。
+
+   **⚠️ Codex を完全に終了して開き直してください**
+
+   1. 作業中のファイルを保存し、Codex のウィンドウを右上の「×」で閉じます。
+   2. 画面右下、タスクバーの時計の近くにある上向きの矢印「∧」（△のような印）をクリックします。隠れているアイコンが表示されます。
+   3. ChatGPT のアイコン（環境によっては Codex）を右クリックし、メニューの「終了」または「Quit」をクリックします。アイコンが時計の横に見えている場合は、直接右クリックできます。
+   4. アイコンが見つからない場合や操作が難しい場合は、ほかのアプリの作業も保存します。キーボードで Ctrl＋Alt＋Delete を同時に押し、「サインアウト」を選びます。Windows のサインイン画面が出たら、同じ Windows ユーザーで入り直します。
+   5. スタートメニューから Codex を開き、「設定（Settings）」→「Hooks」で UserPromptSubmit と Stop の2件を確認し、自分が登録したフックを信頼します。
+
+   **⚠️ 2件を確認できたら、セットアップを依頼したチャットに戻ってください。**
+
+   CLI では /hooks で確認します。フック一覧に2件が表示されない場合は、§4のデスクトップ版の確認手順を参照します。セットアップを依頼したチャットに「再起動して、2つのフックを信頼しました」と返信すると、Codexが追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行し、新しいチャットでの自動保存とチャットをまたぐ検索を含む根拠を報告します。最初の意味検索では埋め込みモデルのダウンロードが必要な場合があります。
 
 ### インストール先と前提条件の確認
 
@@ -53,6 +65,8 @@ python -m n3memorycore_free_codex.n3memory --init
 4. 新しいターミナルで `python --version` を確認し、同じ専用フォルダでCodexを開き直してセットアップを再開します。
 
 実装中のセッションからPython本体はインストールしません。導入後に利用者がWindowsのセッションを更新する必要を説明します。Pythonパッケージは選んだ実行環境で自動導入します。完全なセットアップでは、Codexが `python -m pip install -e ".[test]"` と `python -m n3memorycore_free_codex.n3memory --init` を実行し、両フックの登録を検証して登録先とコマンドを示します。フック登録や自分で実行できる確認を利用者の手作業に残しません。コードだけの再生成では一時設定を使い、実フックは登録しません。フックを確認して信頼する操作は利用者が行い、Codexが代行・省略しません。
+
+Windows で、パッケージのビルドが一時パスの波括弧を含む `ValueError: invalid variable` で止まった場合は、作業フォルダ内に短いビルド用一時フォルダを作り、そのインストールプロセスの `TEMP` と `TMP` をそこへ向けて再試行します。
 
 実登録には、試験用の `N3MC_CODEX_HOOKS_PATH` を継承しない実行環境を使い、アプリと同じ利用者・`CODEX_HOME` の `hooks.json` に書きます。登録先の絶対パスと、`UserPromptSubmit` と `Stop` がこの製品のエントリーを各1件持つことを読み戻してから、再起動と信頼を案内します。登録が失敗した場合は終了コード・エラー・登録先を示します。依存関係やDBの初期化エラーは、フックへの書き込みより先に発生することがあります。
 
@@ -74,6 +88,8 @@ WindowsがUACの確認を出した場合は、そのOSの確認を許可する�
 
 モデル名での読み込みが失敗した場合は、同じモデルのローカルスナップショットを通信なしで探し、そのパスから読み込みます。通信できなくても完全なキャッシュがあれば CPU で埋め込みを生成できることを確認します。キャッシュからも読み込めない場合は 後述の読み込み失敗時の処理に従います。
 
+単独運用では CPU の再順位付けモデル `hotchpotch/japanese-reranker-xsmall-v2`（約150 MB）を初回だけ取得します。取得・読み込みに失敗しても検索を続けます。追加の Python パッケージは不要です（§5 手順 5b）。
+
 自動保存の代わりや、Codexが実行できる確認の代わりとして、手動の `--buffer`・`--search`・`--list` を利用者に案内しません。本書のコマンドは実装担当AIが実行する指示・例です。
 
 ### 既存のソースからインストール
@@ -84,7 +100,25 @@ Free Codex版のリポジトリをクローンし、そのフォルダで手順4
 
 `~/.n3mc-free-codex` にある `config.json` と、整合性の取れた `.memory/n3memory.db` のコピーを一緒にバックアップしてください。別のフォルダを使う場合は `N3MC_FREE_CODEX_HOME` を設定します。アンインストールするときは、先にCodexの設定から本製品のフック2つだけを取り除き、その後でパッケージをアンインストールします。データを復元する予定があればバックアップを残してください。
 
+記憶データは `~/.n3mc-free-codex/` 配下に集約されています。完全な保全には、`~/.n3mc-free-codex/.memory/n3memory.db` に加えて `~/.n3mc-free-codex/config.json`（`owner_id`・`local_id` の UUIDv4 キーを含む）も合わせてバックアップしてください。DB 単体でもデータ復旧は可能ですが、`config.json` がないと所有者検証や環境分類が正しく機能しません。データ位置は `N3MC_FREE_CODEX_HOME=/path/to/dir` 環境変数で上書きできます。
+
+**N3MC が動いている間に、`n3memory.db` をファイルとしてコピーしないでください。** DB は先行書き込みログ（WAL）を使うので、最新の記録がまだ `n3memory.db-wal` にしかないことがあります。`n3memory.db` だけの写しにはそれが入らず、写しはエラーなく開けるので、欠けに気づけません。SQLite のオンラインバックアップで取ってください。バックアップ用に作った空のフォルダで、次を実行します（Codex と記憶のサーバーは動いたままでかまいません。`N3MC_FREE_CODEX_HOME` があれば、そのフォルダを読みます）:
+
+```bash
+python -c "import os,shutil,sqlite3; from pathlib import Path; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect(Path(h,'.memory','n3memory.db').resolve().as_uri()+'?mode=ro',uri=True); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
+```
+
+そのフォルダに、一貫した `n3memory.db` と、対応する `config.json` の写しができます。
+
+復元するときは、バックアップの DB が開けることと、対応する `config.json` があることを確認します。
+
+1. Codex を閉じてから記憶サーバーを停止します。PID は手がかりとして使い、プロセスのコマンドとデータルートを §3 の方法で確認します。
+2. `N3MC_FREE_CODEX_HOME` で指定したデータルート（未指定なら `~/.n3mc-free-codex`）から、現在の DB・WAL・SHM・設定をひと組で別の場所に退避します。
+3. そのデータルートの `.memory/n3memory.db` と `config.json` にバックアップを書き戻し、起動後に記憶を確認します。接続運用の記憶DBは接続先製品の手順でバックアップします。
+
 ## 1. 構築ビジョン
+
+> **生成は本体のセッションで行い、サブエージェントに任せない。** この指示書を実装する AI は、コード・テストとそれらの変更を、利用者が見ているセッションで自分で書く。実装、作り直し、直し、テストを、サブエージェント（バックグラウンドのエージェント、Task / Agent ツール）に任せてはならない。サブエージェントは渡された説明しか知らず、この指示書の全体と利用者の意図を知らない。利用者に聞くこともできず、正しくても誤っていても同じ調子で報告を返す。サブエージェントは読むだけの作業（探す、比べる、レビューする）にだけ使い、その結果は、何かを変える前に本体のセッションで確かめる。
 
 本製品の提供物は実装指示書です。利用者自身のCodexが、本書からコードを生成し、導入と動作確認まで行います。参考コードの利用は任意です。セットアップの確認・合格条件・検証手順も提供物の一部であり、利用者の明示的な指示なく削除・短縮・免除しません。ホスト連携を変更するときも、適用できる確認はCodex用のコマンドと期待結果に置き換えて維持します。コード生成の補足・実装上の制約は記載し、開発経緯や内部のレビュー・修正事情は記載しません。
 
@@ -104,7 +138,7 @@ Codexの会話をローカルで永続化します。§5に従って本文を保
 | データ位置の環境変数 | `N3MC_HOME` | `N3MC_FREE_CODEX_HOME` |
 | 既定のループバックポート | `18520` | `18526` |
 | フックの表示名 | `—` | `N3MC-Free-Codex memory` |
-| 版 | `1.9.1` | `1.9.2` |
+| 版 | `1.9.1` | `1.10.0` |
 
 ```text
 n3mc-free-codex/
@@ -112,7 +146,7 @@ n3mc-free-codex/
 ├── pyproject.toml
 ├── README.md / README_JP.md
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v1.9.2_Free_EN.md / _JP.md
+├── N3MemoryCore_v1.10.0_Free_EN.md / _JP.md
 ├── n3memorycore_free_codex/
 │   ├── __init__.py
 │   ├── paths.py
@@ -146,7 +180,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "n3memorycore-free-codex"
-version = "1.9.2"
+version = "1.10.0"
 description = "Persistent hybrid-search memory store for Codex (Free Edition)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -247,6 +281,8 @@ text_to_embed = "passage: " + content
 text_to_embed = "query: " + keyword
 ```
 
+**ローカルのスナップショット**: `SentenceTransformer(name, device="cpu")` が失敗したら、`_load_model` は通信せずに同じモデルの完全なローカルスナップショットを探し（`huggingface_hub.snapshot_download(name, local_files_only=True)`）、そのパスから読み込む。完全なスナップショットがなければ、元のエラーを出す。キャッシュが完全なら、オフラインでも埋め込みを作れる。
+
 #### 言語特化モデルへの切り替え（ユーザー側のカスタマイズ）
 
 埋め込みモデルは `~/.n3mc-free-codex/config.json` の `embed_model` フィールドで決まる（デフォルト `intfloat/multilingual-e5-base`。初回起動時にファイルへ書き込まれる）。**環境変数による上書きはない**: `config.json` には常に `embed_model` があるので、`$N3MC_EMBED_MODEL` のような変数を設けても効かない（設けないこと）。また §3 はモデルの変更を人間による `config.json` の編集だけに限っている。
@@ -309,6 +345,8 @@ from .core.processor import (
 ```
 
 `paths.py` は `N3MC_FREE_CODEX_HOME` または `~/.n3mc-free-codex` から絶対パスを確定します。
+
+`set_rerank_model(name)` は設定の `rerank_model` を受け取り、名前が変わったら保持中のモデルと失敗時刻をリセットします。`get_reranker()` は同じモデルを再利用し、読み込み失敗から60秒間は再試行しません。設定を読み込むときに名前を渡し、モデルの読み込みは単独運用の常駐サーバー内で行います。
 
 ### 常駐型 FastAPI サーバー
 - **ポート**: デフォルト `18526`（`config.json` の `server_port` で変更可）。同じ PC で別の N3MC（Pro 版など）を動かすときは、フォルダごとに `server_port` を分けること。
@@ -395,9 +433,11 @@ CLI は `/health` の応答を次のように判定する（`_health_decision(he
 
 既定は単独運用です。`config.json` に `connect_server_port`（ループバックのポート）と `connect_server_root`（接続先のデータフォルダの絶対パス）の両方を設定した場合だけ、接続運用になります。既定値はいずれも `null` です。片方だけなら単独運用を続け、`connection_incomplete` の知らせを出します。両方設定した場合、または両方解除した場合は知らせを消します。検索・保存のそれぞれの直前に `GET /health` の絶対パスの `root` を `os.path.normcase(os.path.abspath(...))` で正規化し、設定と一致する相手だけを使います。接続先の `code_version` は照合しません。
 
+> Pro Codex のサーバーへ接続する場合の既定ポートは `18525`。実際の設定を確認し、接続先の絶対パスと併せて指定する。
+
 確認済みの相手に検索を `POST /search`、対象の発言・応答のチャンクを `POST /buffer` で送ります。`agent_name: codex`、フックの `session_id` と `turn_id`、Codex導入環境の `local_id` を送り、`owner_id` は送らず接続先の所有者を使います。フックの `cwd` が空でない文字列なら、Gitルートのフォルダ名（取得できなければ作業フォルダ名）を `project` として送り、`cwd` がなければ省略します。Proは `project` を保存し、Freeは無視します。ローカルの監査ログは残しますが、接続運用中はローカルDBには保存しません。接続先確認・保存の失敗時もローカルDBに退避しません。発言の保存失敗は検索文脈を維持して `systemMessage` で通知し、Stopの保存失敗は非ゼロの終了コードで通知します。検索失敗は「memory search unavailable」を返しますが、別途接続先を確認した保存は続けます。
 
-接続先の起動・停止・再起動・修復・再埋め込みは行いません。`--buffer` は同じ接続先確認と保存経路を使い、`--repair`・`--reembed` は単独運用専用です。一覧・往復全文・前後の往復はローカルDBを読みます。接続先の全文は、接続先製品のCLIでデータルートの環境変数を指定し、`--show-turn <turn_id>` または `--recall-thread <turn_id>` で読みます（Free: `python -m n3memorycore.n3memory`、`N3MC_HOME`、Pro: `python -m n3memorycore_pro.n3memory`、`N3MC_PRO_HOME`）。データは自動移行しません。
+接続先の起動・停止・再起動・修復・再埋め込みは行いません。`--buffer` は同じ接続先確認と保存経路を使い、`--repair`・`--reembed` は単独運用専用です。一覧・往復全文・前後の往復はローカルDBを読みます。接続先の全文は、接続先製品のCLIでデータルートの環境変数を指定し、`--show-turn <turn_id>` または `--recall-thread <turn_id>` で読みます（Free: `python -m n3memorycore.n3memory`、`N3MC_HOME`、通常の Pro: `python -m n3memorycore_pro.n3memory`、`N3MC_PRO_HOME`、Pro Codex: `python -m n3memorycore_pro_codex.n3memory`、`N3MC_PRO_CODEX_HOME`）。データは自動移行しません。
 
 単独運用の記録を後から取り込めるよう、`--list --format jsonl` は `id`・`timestamp`・`agent_name`・`content`・`session_id`・`turn_id`・`owner_id`・`local_id` を出力します。JSONLの標準出力はオブジェクトだけとし、件数は標準エラーへ出します。取り込み時に保持するIDは受信製品の仕様なので、本物のデータを移す前に確認します。受信側が `session_id` を保持しない場合、この出力だけでは取り込み後の会話全体の再構成を保証できません。移行前に一時データで取り込み後のIDを確認します。
 
@@ -457,7 +497,17 @@ PRAGMA wal_autocheckpoint = 1000;
   "reply_sim_rerank_enabled": false,
   "reply_sim_alpha":      0.3,
   "reply_sim_floor":      0.80,
-  "reply_sim_span":       0.15
+  "reply_sim_span":       0.15,
+  "weak_related_bonus":   0.025,
+  "rerank_enabled":       true,
+  "rerank_model":         "hotchpotch/japanese-reranker-xsmall-v2",
+  "rerank_alpha":         0.6,
+  "rerank_query_chars":   300,
+  "rerank_candidates":    20,
+  "evidence_gate_enabled": true,
+  "evidence_min_rerank":  0.1,
+  "evidence_min_rerank_latin": 0.02,
+  "pair_dedupe_enabled":  true
 }
 ```
 
@@ -471,6 +521,11 @@ PRAGMA wal_autocheckpoint = 1000;
 - `pair_top_n` / `pair_max_chars`: Q-A の往復を差し込むのは上位 `pair_top_n` 件の往復だけ、合計 `pair_max_chars` 字まで（§5「Q-A ペアリング契約」）。
 - `version_order_enabled` / `version_sim_threshold` / `version_min_chars`: 同じ内容の新しい版を上に並べる処理（§5）。`0.98` も `multilingual-e5-base` で測った値。
 - `reply_sim_rerank_enabled` / `reply_sim_alpha` / `reply_sim_floor` / `reply_sim_span`: 返答との近さで並べ直す処理（§5「検索結果の絞り込みと並べ方」の 2b）。既定は off。`0.80` と `0.15` は `multilingual-e5-base` で測った値で、埋め込みのモデルを替えるとコサインの分布が変わるので、測り直す。
+- `weak_related_bonus`: 弱い候補を補うときの関連語の加点の重み（規定値 `0.025`、§5「検索結果の絞り込みと並べ替え」の手順 7）。`0` で加点しない。
+- `rerank_enabled` / `rerank_model` / `rerank_alpha` / `rerank_query_chars` / `rerank_candidates`: CPU のクロスエンコーダーで上位の結果を並べ直す処理（§5 の手順 5b）。`false` で並べ直さない。
+- `evidence_gate_enabled` / `evidence_min_rerank` / `evidence_min_rerank_latin`: 答えになる記録のない事実の質問で、行を Top matches に出さない処理（§5 の手順 6b）。下限は、かなか漢字を含む質問が `evidence_min_rerank`、含まない質問が `evidence_min_rerank_latin`。`rerank_enabled` が `false` のときは働かない。
+  単独運用では、同じ判定が有効なとき、補足文脈の組み立て後に、価格・通貨・連絡先（電話番号、メールアドレス）・誕生日・開館時刻・設計者への直接の質問を追加で確認する。候補と表示対象の同一ターンに該当する値がない場合は弱い候補に移し、そのターンの補足を回答根拠から外す。質問文に例示された値は根拠にしない。誕生日・開館時刻・設計者は、同じ質問への短い回答も確認する。すべてが弱い候補になった場合は no_evidence を返す。
+- `pair_dedupe_enabled`: Top matches に出した分割を、Q-A の往復でもう一度出さない（§5「Q-A ペアリング契約」5）。
 - v1.3.x の `dedup_threshold` と `context_char_limit` は**廃止**。既存の `config.json` に残っていても読まれない（消さなくてよい）。
 - 値は引用符を付けずに書く（`"vector_min_cos": 0.83`）。型が違う値や許される範囲外の値は無視される（§3.5「許される値」）。
 - `config.json` を書き換えると `code_version` が変わり、次のコマンドでサーバーが自動で起動し直して新しい値が効く。
@@ -629,8 +684,10 @@ def _build_fts_query(query: str) -> str:
 - `insert_memory` が両方の表に書く。**消す道すべて**で、両方の表から消す（上の DELETE）。
 - 質問の側（`build_bigram_query`）は、質問のバイグラムの語を引用符で囲んで OR でつなぐ。ひらがなだけの語は、ほかの語が残るなら捨てる。CJK でない 1 文字の語は捨てる。
 - `hybrid_search` は、いつも両方の表（`search_fts` と `search_fts_bigram`）を探し、「keyword_relevance」に書いたとおりに合わせる。バイグラムの検索が失敗したら、trigram の結果だけで続ける。
-- 表ができる前に保存された記録は、`--repair` が一度だけ索引する（`meta` 表のキー `fts_bigram`、§3.5。埋め込みを作らないので `max_records` で制限しない）。
-- **索引の文の決まりが変わったら、`/repair` が一度だけ作り直す**: `fts_index_text` と `_CJK_CHAR_RE` の決まりの版を定数 `FTS_TEXT_RULES = "2"` に持つ。`meta` のキー `fts_text_rules` がこれと違う（ないときも含む）とき、`/repair` は、すべての行を `rowid` の順に 200 行ずつ読み、`memories_fts` と `memories_fts_bi` のその rowid の行を消して、今の決まりの文で入れ直す（行がなかった表にも入れる）。進み方は FTS 句読点クリーニングと同じ（§3.5「マイグレーションのバッチ処理」。キーセット方式、位置は `meta` のキー `fts_text_cursor`、`max_records` に従う）。最後まで読んだら `fts_text_rules` を書き、`fts_text_cursor` を消す。新しい DB でも、最初の `/repair` が `fts_text_rules` を書く。作り直さないと、古い行は `[claude]` などの語を持ち続け、`佐々木` の 2 文字組も持たない。
+- 表ができる前に保存された記録は、`--repair` が一度だけ索引する（`meta` 表のキー `fts_bigram`、§3.5。`max_records` の枠をほかの手順と分け合い、すべての行を索引したときにだけ印を書く）。
+- **索引の文の決まりが変わったら、`/repair` が一度だけ作り直す**: `fts_index_text` の決まりの版を定数 `FTS_TEXT_RULES = "3"` に持つ。`meta` のキー `fts_text_rules` がこれと違う（ないときも含む）とき、`/repair` は、すべての行を `rowid` の順に 200 行ずつ読み、`memories_fts` と `memories_fts_bi` のその rowid の行を消して、今の決まりの文で入れ直す（行がなかった表にも入れる）。進み方は FTS 句読点クリーニングと同じ（§3.5「マイグレーションのバッチ処理」。キーセット方式、位置は `meta` のキー `fts_text_cursor`、`max_records` に従う）。最後まで読んだら `fts_text_rules` を書き、`fts_text_cursor` を消す。新しい DB でも、最初の `/repair` が `fts_text_rules` を書く。作り直さないと、古い行は `[claude]` などの語を持ち続ける。
+
+既存の Free Codex DB のルール版が `"2"` のときも両索引を一度作り直し、§3.5 の共通の修復上限に含めます。
 - 理由（N3MC-Pro で測定、ラベル付きの質問 138 問）: バイグラムの索引を外すと MRR が 0.046 下がった（95% 区間 −0.089〜−0.007）。
 
 > **⚠️ 語の引用符囲みは必須**: 句読点除去のあとも `\ / # = @ * $ % + ^ ~ |` などの ASCII 記号や、単独の `AND` / `OR` / `NOT` / `NEAR` が残る。これをそのまま `MATCH` に渡すと FTS5 の文法エラー（`fts5: syntax error near "\"` 等）になり、`/search` が HTTP 500 を返して記憶の差し込みが「memory search unavailable」になる（実測で質問の約 12% で発生）。各語を FTS5 の文字列として `"..."` で囲めば、記号も演算子も文字どおりに照合される。（引用符で囲んだ語は `OR` でつなぐ。語の間に書く `OR` は引用符の外にあるので演算子になり、語の中にあるユーザーの `OR` は文字どおりのまま。）
@@ -813,8 +870,10 @@ db_path = base_dir + "\\data\\memory.db" # NG
 | `min_results` | 整数 | ≥ 0 |
 | `half_life_days` | 数値（int または float） | > 0 |
 | `bm25_min_threshold` | 数値 | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `reply_sim_alpha`, `reply_sim_floor` | 数値 | 0〜1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `reply_sim_alpha`, `reply_sim_floor`, `rerank_alpha`, `evidence_min_rerank`, `evidence_min_rerank_latin`, `weak_related_bonus` | 数値 | 0〜1 |
 | `reply_sim_span` | 数値 | > 0 |
+| `rerank_query_chars` | 整数 | 20〜2000 |
+| `rerank_candidates` | 整数 | 2〜1365 |
 
 - 「整数」は JSON の整数（`2000`）のこと。`2000.0` のような float は、値が整数であっても**受け付けない**。これらのキーはスライスの境界や件数として使われる（`user_text[:search_query_max_chars]`）。`2000.0` を受け付けると、そのあと `--hook-submit` はすべて検索の前に `TypeError` で失敗し、ユーザーのメッセージは DB に届かない（`audit.log` にしか残らない）。負の `server_port` や `half_life_days: 0` も確認を通してはならない。
 - 範囲外の値は型の違う値とまったく同じに扱う: そのキーだけ既定値を使い、知らせ `config_type` にそのキーを出す。
@@ -833,10 +892,13 @@ db_path = base_dir + "\\data\\memory.db" # NG
 
 ### DB 破損時の検出と復旧
 
+`_connect_checked` は、単独運用で DB を開くときに退避の再開、開く前のサイドカー保全、必要な整合性確認を行う入口です。常駐サーバーの起動と直接保存から使います。
+
 サーバー起動時（`lifespan`）には `PRAGMA integrity_check` を 1 回だけ実行する。一方 `_buffer_direct` フォールバック経路では **`PRAGMA quick_check`** を実行する（`integrity_check` は全テーブル全行走査で大型 DB ではフォールバックの度に数秒〜数分を要し、HTTP 失敗ごとに走らせる経路としては不適切なため、軽量な `quick_check` を使う）。**`quick_check` は 1 プロセスにつき最大 1 回**: 結果をモジュール変数に覚えておく。別のフォルダのサーバーがポートを使っている間はすべてのチャンクが `_buffer_direct` を通るので、呼び出しごとに確かめると、チャンクごとに `quick_check` を実行することになる。いずれも：
 
 1. 結果が `ok` でない場合、DB を `n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak`（ローカル時刻。その名前がすでにあれば `…-2.bak`、`…-3.bak`、…）として退避する。
-2. `n3memory.db-wal` および `n3memory.db-shm` のサイドカーファイルは削除せず、同じ名前の形（`n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak-wal`、`…-shm`）で一緒に**移動する**。新しい空 DB が古い WAL を読み込んではならない — 移動しておけば削除するのと同じくそれは防げる — うえ、WAL には最新の記録が入っていることがあり、バックアップの隣に名前をそろえて置いてあれば `sqlite3 <backup> ".recover"` でまだ読める（復旧の前に `<name>-wal` / `<name>-shm` に名前を戻す）。
+2. `n3memory.db-wal` および `n3memory.db-shm` のサイドカーファイルは削除せず、同じ名前の形（`n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak-wal`、`…-shm`）で一緒に**移動する**。新しい空 DB が古い WAL を読み込んではならない — 移動しておけば削除するのと同じくそれは防げる — うえ、WAL には最新の記録が入っていることがあり、バックアップの隣に名前をそろえて置いてあれば `sqlite3 <backup> ".recover"` でまだ読める（復旧の前に `<name>-wal` / `<name>-shm` に名前を戻す）。**開く前に控えを取る**: 本体が DB でないと、SQLite は開くときに `-wal` / `-shm` を消すので、移すものが残らない。`_connect_checked`（下記）は DB を開くたびに、その前に、あるサイドカーごとに `<サイドカー>.n3mc-hold`（`n3memory.db-wal.n3mc-hold`）という名前のハードリンクを作る（ハードリンクを作れないときは写し）。**その名前がすでにあるときは、そのままにして書き込まない**: 同じ時に DB を開いた別の処理が作ったもので、使用中のサイドカーへのハードリンクのことがある。その上に写すと、使用中の `-shm` / `-wal` を上書きして DB を壊す。写しは同じフォルダに一時の名前で作り、`os.replace` で控えの名前に変える。写すときは、サイドカーを通常の `open(…, "rb")` で読む。`shutil.copy2` は使わない。Windows の `shutil.copy2` は OS のファイルコピーの呼び出しで写すので、その間、ほかの接続は使用中の `-shm` を書き込み用に開けず、保存が `attempt to write a readonly database` で失敗する。DB を退避するときは、サイドカーがまだあればそれを、なければ控えを移す。控えはそのあとで消し、DB が問題なく開けたときも消す。**サイドカーを移せないとき**（別のプログラムが開いている）: 本体を移す前に `n3memory.db.quarantine-pending`（JSON `{"backup": "<バックアップのパス>"}`。一時ファイルと `os.replace` で書く）を作り、本体を移せなかったときは消す。サイドカー（またはその控え）をバックアップの隣へ移せないときは、控えを残し、同じ名前で新しい DB を開かず（古い WAL を読み込んでしまう）、移す元と先のパスとエラーを書いた知らせ `db_quarantine_incomplete` を出して例外を上げる。保存は `save_failed` で失敗し、`db_corrupt` はまだ出さない。そのあと DB を開くとき（`_connect_checked` と、サーバーが自分で開くとき）は、まず途中の退避を終える。残ったサイドカーを同じバックアップの隣へ移し、pending のファイルと控えを消し、`db_quarantine_incomplete` を消して `db_corrupt` を出す。まだ失敗するうちは DB を開かない。pending のファイルがある間は、控えを消さない（DB を問題なく開けた別の処理も消さない）。
+   再開時に退避マーカーがあり、本体のバックアップがまだなければ、サイドカーに先立ち元の DB 本体をマーカーの退避先に移す。移動に失敗したらマーカーを残し、DB を開く前に停止する。WAL または SHM が退避先にあり元の名前が消えている場合、古い控えが残っていても退避済みの内容を維持する。本体移動の直前と WAL 移動の直後で中断した状態からの再開を試験する。
 3. 新しい空の DB を作成する。
 4. stderr に警告メッセージを出力し（復旧手順を含む）、知らせ `db_corrupt`（"The memory DB failed its integrity check and was set aside as <path>. A new empty DB is in use. To recover records: sqlite3 <path> .recover | sqlite3 recovered.db"）を出す。この知らせは、ほかの知らせと同じく検索結果の先頭に出る（§3「知らせ」）。
 
@@ -1054,7 +1116,9 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
     {"id": "...", "content": "...", "score": 0.4120, "timestamp": "...", "turn_id": "...", "weak": true}
   ],
   "pairs": {"<turn_id>": [{"id": "...", "content": "...", "timestamp": "..."}, ...]},
-  "pairs_omitted": {"<turn_id>": <pair_max_chars で省略した分割の数>}
+  "pairs_omitted": {"<turn_id>": <pair_max_chars で省略した分割の数>},
+  "no_evidence": true,  // §5 の手順 6b で根拠なしとしたときだけ入る
+  "pairs_incomplete": true  // 補足の往復を取得できない場合だけ入る。通常の文字数上限は pairs_omitted に入る。
 }
 
 // "weak": 最低件数の補充で足した弱い候補は true（§5「検索結果の絞り込みと
@@ -1076,6 +1140,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
+接続運用では接続先の順位、弱い候補、`no_evidence` を使います。Free Codex は再採点せず、`no_evidence` のない旧応答も受け付けます。
+
 ## 5. 運用プロトコル
 
 ### 5.1 完全記録と除外
@@ -1087,6 +1153,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 検索結果では強い一致・弱い一致の各見出しに、記録にある turn_id を表示します。補足の往復が省略されても、ローカル記録はこの ID で開けます。
 
 資格情報の判定では、本文に貼ったJSONの引用符付きキー、バッククォートで囲んだ代入値、イベント内の入れ子の辞書にあるキーと文字列値の組も調べます。これらの形式の模擬資格情報で、発言と応答が監査・検索・保存から除外されることを試験します。
+
+実際のフック入口と CLI 互換入口は、同じ本文抽出・除外判定を監査・検索・DB 書込みの前に使います。除外の印は同じ `(session_id, turn_id)` に対して冪等に作り、Stop は監査・保存の前に確認します。印の作成・確認時の I/O エラーは、本文を含まないエラーとして報告します。ホストが渡した `turn_id` を使います。
 
 ### 完全記録の不変条件
 
@@ -1112,6 +1180,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 両フックはホストの同一 `turn_id` を渡します。同じ往復は発言・応答の順で、各側の中ではrowid順です。`/search` は `results`・`pairs`・`pairs_omitted` を返します。強い一致から補足の往復を最大 `pair_top_n` 件選び、`pair_max_chars` を守ります。CLI検索はMarkdownを標準出力へ書き、フックは `additionalContext` で渡します。補足の往復取得に失敗しても順位付きの検索結果を保持します。検索応答の一部が不正なら、表示できる候補・補足を元の順序で残し、欠落を知らせます。有効な順位付き候補が1件も残らない不正な応答は検索不能と伝えます。出力できない孤立サロゲートは表示時に除きます。発言はどの場合も通常どおり保存します。検索後に発言の保存が失敗した場合は、検索結果とともに通知を返します。長い出力はCodex側の `additionalContextLimit` に応じて短縮される場合があります。SQLiteの記録はそのまま保持されます。記憶コンテキストファイルは作りません。
 
+UserPromptSubmit では、検索前の修復・検索・結果の整形で予期しない例外が起きても、保存対象の発言を元のセッションIDとターンIDで通常どおり保存する。additionalContext には「memory search unavailable」を返し、標準エラーには例外の型を記録する。回帰試験では結果の整形時に RuntimeError を発生させ、検索不能の通知、短い発言1件の保存要求とターンIDを確認する。保存に成功した場合の終了コードは0とする。
+
 ### 補足の往復の表示
 
 1. **ペア復元**: `/search` は `results`（スコア順ヒット）、`pairs`（同 turn_id の兄弟行を順序付きで取得）、`pairs_omitted` の 3 フィールドを返します。並び順は [user] → [claude]、各ロール内では rowid 順。
@@ -1132,7 +1202,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
    _If several versions of the same content appear, the one with the newest `saved` time is the current one._
 
-   ## [1] score=0.8123 saved=2026-11-13 10:34 (UTC+0900) claude-code turn_id=<turn_id>
+   ## [1] score=0.8123 saved=2026-11-13 10:34 (UTC+0900) claude-code turn=<turn_id>
    <content>
 
    ## Possibly related (weak matches — may be unrelated)
@@ -1152,6 +1222,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
    - 省略の行は `pairs_omitted` にある往復の最後に出す。
    - **弱い候補**: `weak: true` の行は、Top matches の後、Q-A の往復の前に、`## Possibly related (weak matches — may be unrelated)` の見出しの下に、同じ `## [n] score=… saved=… <agent_name>` の形で出す。番号は Top matches から続ける（ブロックの中で `[n]` は重ならない）。見出しは弱い候補が 1 件以上あるときだけ出す。
    - **Top matches が 0 件で弱い候補があるとき**: Top matches のブロック（`## Top matches` の見出しと版の一文）の代わりに `_No relevant memories found._` を出し、その後に弱い候補の見出しと行を `[1]` から出す。どちらも 0 件のときは、`_No relevant memories found._` だけ。
+   - **根拠なし（`"no_evidence": true`、§5 の手順 6b）**: `_No relevant memories found._` の次の行に `NO_EVIDENCE_NOTE`（`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`）を出し、そのあとに弱い候補を出す。
+   - **往復内の重複表示**: `pair_dedupe_enabled` が true のとき、Top matches に表示済みの分割と同じ `id` の分割は、往復内では `_(shown above as [1])_`（番号は対応する Top match）で示します。API の `results` と `pairs` はそのまま返し、CLI と発言フックの描画時だけ置き換えます。
 3. **スキーマ**: `memories.turn_id TEXT` 列 + `idx_memories_turn_id` インデックス。`insert_memory(..., turn_id=None)` はキーワード専用引数。取得には `get_memories_by_turn_id(conn, turn_id)` を使用します。
 
 > **補足: レンダリング順序の設計背景**
@@ -1175,17 +1247,30 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 3. **同じ内容の版の並べ替え（`_order_versions_newest_first`、`version_order_enabled` が true のとき）**: 設定を作り直すと、古い版と新しい版の両方が出て、古い版が上に来ることがある。Q-A の差し込みは上から `pair_max_chars` まで入れるので、古い版しか入らないおそれがある。そこで:
    - 結果の各 turn_id について、その往復の「最初の `[claude` の行で、content が `version_min_chars`（100）字以上のもの」の埋め込み（`memories_vec` に保存済みのもの）を代表とする。代表のない往復・turn_id のない結果は対象外。
    - **別の turn_id どうし**で代表の cos 類似度が `version_sim_threshold`（0.98）以上なら同じ内容の版とみなし、グループにする（推移的に結ぶ）。
-   - 各グループの中で、往復を新しい順（その往復の最初の行の `(timestamp, id)` の降順。`id` は UUIDv7 なので同じ秒でも順が決まる）に並べ直す。**結果の位置とその位置のスコアはそのまま残し**、その位置に入る行だけを入れ替える（新しい版がグループの最高スコアを受け継ぐ）。同じ往復の行どうしの順は変えない。
+   - 各グループの中で、往復を新しい順（その往復の最初の行の `(timestamp, id)` の降順。`id` は UUIDv7 なので同じ秒でも順が決まる）に並べ直す。**結果の位置とその位置のスコアはそのまま残し**（`filter_score` も `score` と同じく位置に残る）、その位置に入る行だけを入れ替える（新しい版がグループの最高スコアを受け継ぐ）。同じ往復の行どうしの順は変えない。
    - 並べ替えた行には `_version_group` の印を付ける。**記録は消さない。**
    - 0.98 の根拠（multilingual-e5-base で測定）: 同じ設定の新旧 1.0、形が同じで中身の違う設定 0.88〜0.91、1 つの返答の中の違う項目は最大 0.95。**質問の文だけでは比べない**（「X の設定を作成して」と「Y の設定を作成して」は 0.985 になるため）。
    - 限界: 書き出しだけ同じ往復も版とみなされうる。全文を書き直さない新版（代表の分割が変わらない）は検出しない。
 4. **相対の足切り**: **`filter_score`** が、最も高い `filter_score` の `relative_min_score_ratio`（0.6）倍未満の結果を捨てる。ただし `_version_group` の印の付いた行は落とさない（古い版も残す）。手順 3 は位置の間で行を動かし、各位置は自分の `score` を保つ。`filter_score` も同じように位置とともに動く。
-5. **完全に同じ content の集約（`_collapse_identical_content`）**: content が完全に同じ結果は、いちばん上の位置に 1 件だけ残し、その中身（id・timestamp・turn_id）は**新しい記録**のものにする。
+5. **完全に同じ content の集約（`_collapse_identical_content`）**: content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim`、`keyword_relevance`、`_version_group`、`rerank_score`）はその位置の行のままにし、**それ以外のすべての値**（`id`、`timestamp`、`turn_id`、`rowid`、`session_id`、`agent_name` など）は**新しい記録**（`timestamp` が新しい。同じなら `id` が大きい）の行から取る。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `agent_name` は古い記録のものになり、差し込みの出典と、`id` で引いた記録が食い違う。
+   - **5b. クロスエンコーダーによる並べ直し（`rerank_enabled` が true のとき。既定は true）**: 結果が 2 件以上あるとき、上から `rerank_candidates`（20）件を並べ直し、残りはその後ろにそのまま付ける。
+     - **モデル**: `hotchpotch/japanese-reranker-xsmall-v2`（`sentence_transformers.CrossEncoder(name, max_length=512, device="cpu")`、名前は `rerank_model`）。常駐サーバーだけが読み込む。サーバーは起動のときに、`rerank_enabled` が true なら、埋め込みモデルの次に読み込む。読み込めないときは stderr に 1 行出し、60 秒は読み込み直さない（埋め込みモデルと同じ決まり）。採点は `predict(pairs, batch_size=16)`。
+     - **点**: 行ごとに、質問と、役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] ` など）を除いた `content` の組をモデルに渡す。質問は `rerank_query_chars`（300）字以下ならそのまま、長ければ前の半分と後ろの半分を ` … ` でつないだもの（`rerank_query_text`）。並べる値は `rerank_alpha × モデルの点 + (1 − rerank_alpha) × filter_score ÷ その中でいちばん高い filter_score`（`rerank_alpha` 0.6）で、大きい順。同じなら `(timestamp, id)` の新しいほうが先。 `rerank_alpha: 0` では元の順を保ち、根拠判定に使うモデルの点だけを記録します。
+     - **変えないもの**: 行の `score` と `filter_score` は書き換えない。モデルの点は行の内部の値 `rerank_score` に入れる（`/search` の応答と差し込みの文には出さない）。
+     - **版**: 並べ直して順が変わったら、`version_order_enabled` が true のとき、手順 3 の版の並べ替えをもう一度かける（新しい版を上に戻す）。
+     - **失敗したとき**: モデルが読み込めない、採点が例外を出す（stderr に `Warning: rerank skipped (...)`。読み込めないときは出さない）、のどちらでも、行の順を変えない。このとき行に `rerank_score` は付かない。
 6. **turn_id ごとの 2 件の上限**（上記「Top-K のチャンク重複対策」）と `search_result_limit`。
-7. **弱い候補による最低件数の補充**: 手順 6 の後に残った結果が `min(min_results, search_result_limit)` 件に満たないとき、**この検索で取得したが手順 1・2・4 で落ちた候補**から、足りない分を足す。
+   - **6b. 答えになる記録のない事実の質問（`evidence_gate_enabled` と `rerank_enabled` が true のとき）**: 尋ねられた事実が保存されていないとき、話題が近いだけの記録を Top matches（答えに使う行）として出さない。
+     - 「根拠なし」は、今回の検索で取得した候補についての判定です。
+     - **事実を尋ねる質問**（`is_fact_question(query)`）: 前後の空白を除いた質問が 1〜120 文字で、次のどれかを含む。`いつ`（`いつか`・`いつでも`・`いつも`・`いつまでも` を除く）、`誰`・`だれ`（`か`・`でも`・`も` が続くものを除く）、`どこ`（`どこか`・`どこでも`・`どこにも`・`どこも` を除く）、`どちら`、`どっち`、`いくら`（`いくらでも`・`いくらか` を除く）、`何` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳・色・語・階・台・枚・本・社）か助詞（の・を・に・で（`でも` を除く）・が・は）が続くもの、`なに`（`なにか`・`なにも`・`なにより` を除く）、`なん` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳）が続くもの、`どの`（前が `な` のもの（`などの`）と `どのよう` を除く）、`どれ` のあとに `が`・`を`・`に`・`で`・`は`・`です`・`くらい`・`ぐらい`・`?`・`？`・文の終わりが続くもの、文の終わりの `は`（`?`・`？` が続いてもよい）、英語の `who`・`when`・`where`・`which`・`what`・`how much`・`how many`・`how long`・`how old`（語の境界で、大文字と小文字を区別しない）。正規表現は `_FACT_QUESTION_RE` に 1 つにまとめる。
+     - **判定**（`_no_evidence`）: 事実を尋ねる質問で、手順 6 のあとの行のうち `rerank_score` がいちばん高い行でも下限（`evidence_floor(query, cfg)`）未満なら、根拠なしとする。下限は、質問にかなか漢字（U+3040〜30FF、U+31F0〜31FF、U+3400〜4DBF、U+4E00〜9FFF、U+F900〜FAFF、U+FF66〜FF9F）が 1 字でもあれば `evidence_min_rerank`（0.1）、なければ `evidence_min_rerank_latin`（0.02）。行が 1 つで並べ直しが動かなかったときは、ここでその行だけを手順 5b と同じ形で採点する。行が 2 つ以上あるのに `rerank_score` がない（並べ直しが失敗した）とき、採点が例外を出したとき（stderr に `Warning: evidence check skipped (...)`。モデルが読み込めないときは出さない）は、判定しない。
+     - **根拠なしのとき**: 上から `min(min_results, search_result_limit)` 件の行を弱い候補（`_weak`）にし、ほかの行はなくす。記録は消さない。手順 7 の補充は、その行を数に入れてから行う。往復（手順 8）は弱い候補から選ばないので出ない。結果に `"no_evidence": true` を入れる。
+     - **変えないもの**: 事実を尋ねる質問でないとき、`rerank_score` が 1 行でも下限以上のとき、並べ直しを使わないときは、手順 6 のまま。
+     - 理由: 並べ直しのモデルは質問と答えの組で学習しているので、依頼や感想のような会話の発言には、答えになる記録にも低い点を付ける。すべての質問を点で切ると、会話の質問の正解が上位から落ちる。事実を尋ねる質問では、答えのない質問の行の点は低く、答えのある行の点は高い。かなも漢字も含まない質問（英語）では、答えになる記録にもモデルが低めの点を付けるので、下限を別にする。
+7. **弱い候補による最低件数の補充**: 手順 6（6b を含む）の後に残った結果（6b で弱い候補にした行も数える）が `min(min_results, search_result_limit)` 件に満たないとき、**この検索で取得したが手順 1・2・4 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 1 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。FTS のみヒットとしての `0.0` ではない）と、`min_score`（手順 2）・相対の足切り（手順 4）で落ちた結果。手順 1 で落ちて FTS にもヒットした記録は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルの L2 → cos の変換では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の結果と同じく効く（弱い候補も同じ絞り込み済みの検索から来る）。
-   - 関連語の加点がない場合は、**`filter_score` の高い順**に取る（同じ値なら `(timestamp, id)` の新しいほうが先）。`score` は普通の結果と同じ式で計算して `score=` に表示するが、弱い候補の並び順には使わない。
-   - Top matches の先頭 3 件で、異なる 2 往復以上のそれぞれで最上位のチャンクに共通する語のうち、検索語に含まれず、Top matches と採用可能な弱い候補を合わせた行の 4 分の 1 以下に現れる語を加点に使う。本文の役割マーカーを除いた上で bigram 検索と同じ語分割を行い、ほかの語が残る場合は英語の機能語を除く。候補ごとに一致語の IDF の上位 2 個を足して 0.025 倍する。IDF は log1p((N - df + 0.5) / (df + 0.5)) とし、N は合わせた行数、df はその語を含む行数。弱い候補は filter_score にこの加点を足した順で取り、同点の扱い、表示する score、採用の下限は従来どおりとする。
+   - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp, id)` の新しいほうが先）。`score` は普通の結果と同じ式で計算して `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 6 の後の結果（6b で弱い候補にした行を含む）の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。各行の本文を `fts_index_text` に通して小文字にし、質問のバイグラムの語と同じ規則（`build_bigram_query` の語の分け方）で語の集合にする。種の往復の 2 つ以上に現れ、小文字にした質問のバイグラムの語に含まれない語を**関連語**とする。手順 6 の後の結果と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 6 までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。 ほかの語が残る場合は英語の機能語を除きます。
    - 手順 5（同じ content の集約）と手順 6（turn_id ごとに 2 件まで）は、足す行にも、**すでに結果にある行と合わせて**当てる。content が結果の行と同じ候補や、その `turn_id` の行がすでに結果に 2 件ある候補は飛ばして次を見る。
    - 合計が `min(min_results, search_result_limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける（`/search` では `"weak": true`、§4.5）。弱い候補は常に普通の行のすべてより後に来る。
    - `min_results: 0` ではこの手順を行わない。空のクエリには候補がないので、何も返さない。
@@ -1196,9 +1281,9 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
-## 6. 自律評価（[N3MC v1.9.2 Evidence Report]）
+## 6. 自律評価（[N3MC v1.10.0 Evidence Report]）
 
-実装完了後、以下のテストを自律実行し、不合格の原因を修正して、満点（⭐⭐⭐⭐⭐）を目標に **N3MC v1.9.2 Evidence Report** で結果を報告せよ。§7の自動テストも実行する。利用可能なツールで実行できるテスト入力・確認コマンドは自分で実行し、利用者に代行させない。
+実装完了後、以下のテストを自律実行し、不合格の原因を修正して、満点（⭐⭐⭐⭐⭐）を目標に **N3MC v1.10.0 Evidence Report** で結果を報告せよ。§7の自動テストも実行する。利用可能なツールで実行できるテスト入力・確認コマンドは自分で実行し、利用者に代行させない。
 
 **実装完了の定義**: 隔離環境のテストを実行し、フック登録を検証する。利用者がフックを確認して信頼した後、実機フックの動作とチャットをまたぐ検索を確認する。§6の各項目の根拠と結果、および§7のテスト結果をEvidence Reportに記録し、登録・信頼・実機動作・自動テストを分けて報告する。実行できない試験も必須の未完了項目として残し、妨げている条件を示し、条件が揃ったら再実行する。時間やツールの制約、部分試験の成功を理由に確認項目を削除・免除しない。満点は目標であり、あらかじめ決めた結果ではない。不合格・スキップ・未確認は明記し、必須の確認に不合格や未確認が残る間は、満点・検証完了と報告しない。
 
@@ -1208,7 +1293,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 設定を変える試験は最後にまとめ、HOME／USERPROFILEを替える場合も `HF_HOME` を維持し、対象ごとに同じモデルと常駐サーバーを使い回します。修正中は関係するテストを実行し、修正完了後に§7全体を1回実行します。
 
-報告には導入・登録の場所とコマンド、利用者の信頼状態、§6各項目の実測根拠、§6.1〜§6.2の実機結果、§7の成功・失敗・スキップ件数を記載します。信頼待ちなら、最初に確認画面と対象の2フックを明示します。利用者が信頼後に戻ったら、追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行します。両節の必須項目がすべて合格したら、Codexは検証結果とともに「次のセッションから保存できます。」と表示します。不合格・未確認があれば該当項目を報告し、この完了メッセージは表示しません。確認コマンドはCodexが実行します。実機の根拠なしに自動記憶が動くと断言しません。Codexで実際に必要と確認した信頼・再起動の操作と、その行い方を案内します。
+報告には導入・登録の場所とコマンド、利用者の信頼状態、§6各項目の実測根拠、§6.1〜§6.2の実機結果、§7の成功・失敗・スキップ件数を記載します。信頼待ちなら、最初に確認画面と対象の2フックを明示します。利用者が信頼後に戻ったら、追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行します。Free Codex単独の生成試験では、§6は項目1〜10と§6.1〜§6.2で判定します。項目11は接続運用を依頼された場合だけ行う追加試験です。単独試験では他製品を探したり、その配布物の有無を保留理由として報告したりしません。両節の必須項目がすべて合格したら、Codexは検証結果とともに「次のセッションから保存できます。」と表示します。不合格・未確認があれば該当項目を報告し、この完了メッセージは表示しません。確認コマンドはCodexが実行します。実機の根拠なしに自動記憶が動くと断言しません。Codexで実際に必要と確認した信頼・再起動の操作と、その行い方を案内します。
 
 1. **常駐速度 & プロセス管理**: `--search` の応答時間を計測し記録せよ（達成目標: CPU 環境で 2.0s 以内）。PIDファイルの生成・削除・再起動が正常に機能することを確認せよ。
 
@@ -1248,11 +1333,11 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
    - DB保存が失敗しても、除外されない各フック呼び出しに監査が1件残ることを確認します。保存拒否・秘密情報の除外時は生の監査を残しません。
 10. **チャットをまたぐ記憶**。登録を許可し、信頼済みのクライアントで3ターン以上やり取りし、別チャットから保存済みの事実を質問します。永続レコードと呼び戻された文を確認します。実機やフックの信頼を用意できない場合は、実機の項目を未確認として報告します。
    - 手動CLIのクロスセッション確認では、一時的なCodex環境でフックを無効にし、2つのCodexセッションから同じ一時データフォルダを使います。セッション1で固有の試験値を `n3mc-free-codex --buffer` で保存し、SQLiteの行を確認してから試験サーバーを停止します。セッション2で試験値を含まない検索語を `n3mc-free-codex --search` に渡し、サーバーが再起動して、試験値を含むCLI出力がセッション2のモデル入力に届くことを確かめます。自動フックは上の信頼済みクライアントの試験で確認します。
-11. **サーバーの共存**。試験用の別ポートで本体FreeとCodex版を動かし、双方のルート・独立保存・継続稼働を確認します。接続先をFreeとProで試し、Codex版が接続先の記録を検索できること、両役割とフックIDを接続先へ保存して前の応答を検索できること、ローカルには監査だけを残しDBを作らないことを確認します。停止中・別ルート・保存失敗を試し、接続先に起動停止や修復要求を送らないことも確認します。
+11. **サーバーの共存（接続運用を依頼された場合のみ）**。試験用の別ポートで本体FreeとCodex版を動かし、双方のルート・独立保存・継続稼働を確認します。本体Freeを接続先にして、Codex版が接続先の記録を検索できること、両役割とフックIDを接続先へ保存して前の応答を検索できること、ローカルには監査だけを残しDBを作らないことを確認します。停止中・別ルート・保存失敗を試し、接続先に起動停止や修復要求を送らないことも確認します。
 
 ### 6.1 フックを有効にして、3 ターンの自動保存を確認する
 
-試験クライアントでは `N3MC_FREE_CODEX_HOME` で一時データルートを選び、元の `HF_HOME` を維持します。単独運用では空き試験ポートを使い、接続運用の確認では使い捨ての確認済みFree／Proを使います。接続中は接続先の試験DBを調べます。利用者の既存の記憶DBへ試験会話を書き込みません。両チャットで同じ試験ルートと信頼済みのフックコマンドを使い、手動実行で代用しません。利用可能なクライアント操作で独立したチャットや試験環境を用意できない場合は、実機試験を未確認として報告します。利用者にテスト入力を代行させたり、CLIだけの成功を自動フックの成功としたりしません。
+試験クライアントでは `N3MC_FREE_CODEX_HOME` で一時データルートを選び、元の `HF_HOME` を維持します。単独運用では空き試験ポートを使い、接続運用の確認では接続先を確認した試験用の本体Freeを使います。接続中は接続先の試験DBを調べます。利用者の既存の記憶DBへ試験会話を書き込みません。両チャットで同じ試験ルートと信頼済みのフックコマンドを使い、手動実行で代用しません。利用可能なクライアント操作で独立したチャットや試験環境を用意できない場合は、実機試験を未確認として報告します。利用者にテスト入力を代行させたり、CLIだけの成功を自動フックの成功としたりしません。
 
 1. 利用者による承認後、Codex は **N3MC-Free-Codex memory** が `UserPromptSubmit` と `Stop` にそれぞれ1件だけ登録され、両方が有効かつ信頼済みで、選んだPython環境を使うことを確認する。試験の入力を送る前に§4のグローバル登録を確かめ、プロジェクト内だけのフックや手動のフック実行で代用しない。登録がない・不正な場合は、了承済みのセットアップ範囲で登録を修正・検証してから進む。試験DBの開始時の件数を記録し、3ターン後と比較する。
 2. Codex が N3MemoryCore のソースフォルダとは別のフォルダで、ローカルの新しい Codex チャット **A** を起動する。次の入力を上から順に **1 通ずつ**自動送信し、その都度、応答の完了を待つ。三つの入力をまとめて送ると 1 ターンになるため不可。
@@ -1405,12 +1490,30 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | `TestPurifyBeforeChunk` | 2 つのコードブロックとその間の文章を持つ 500 字を超えるユーザー発言で、文章は残り、どちらのコードブロックも保存されない、400 字より長いコードブロックは保存されず置き換えられる |
 | `TestChunkSentences` | 空行のない日本語の文章が、文の途中ではなく `。` / `！` / `？` のあとで分かれる |
 | `TestTimeBounds` | 日付だけの `--since` はローカルの 0 時を UTC に直したもの（UTC 以外の固定のタイムゾーンで）、オフセット付きの値はそのオフセットを守る、`T` と空白の区切りで同じ境界になる、`yesterday` はエラーの行を出して終了ステータス 2、`since > until` はエラー、`astimezone()` が `OSError` を投げるとき（差し替え）、`--since 1969-01-01` と `--until 9999-12-31` は例外にならず UTC として読まれる |
-| `TestDbCorrupt` | 2 回の破損で 2 つのバックアップ（`n3memory.db.corrupt-<time>.bak`）ができ、`-wal` / `-shm` は削除されずに隣へ移される、知らせ `db_corrupt` が出る、`quick_check` は 1 プロセスに 1 回。中身がごみのファイルと、先頭のページが壊れた DB は、次の直接保存と起動時の確認で退避され、`db_corrupt` の通知が出る。`OperationalError` と sqlite-vec の失敗は破損として扱わない |
+| `TestDbCorrupt` | 2 回の破損で 2 つのバックアップ（`n3memory.db.corrupt-<time>.bak`）ができ、`-wal` / `-shm` は削除されずに隣へ移される、知らせ `db_corrupt` が出る、`quick_check` は 1 プロセスに 1 回。中身がごみのファイルと、先頭のページが壊れた DB は、次の直接保存と起動時の確認で退避され、`db_corrupt` の通知が出る。`OperationalError` と sqlite-vec の失敗は破損として扱わない。すでにある `n3memory.db-wal.n3mc-hold` / `-shm.n3mc-hold`（使用中のファイルへのハードリンク）は、DB をもう一度開いても変えず、使用中のサイドカーを書き換えない。ハードリンクを作れないときは、控えを通常の `open()` で(`shutil.copy2` を使わず)同じフォルダの一時の名前に写し、`os.replace` で控えの名前に変える。同じ時に別の処理がリンクを作って `os.link` が `FileExistsError` になったときは、控えは使用中のサイドカーと同じファイルのままで、写しは作らず、サイドカーの中身は変わらない。`-wal` または `-shm` をバックアップの隣へ移すのに失敗したときは、控えを残し、新しい DB のファイルを作らず（直接保存は失敗する）、`db_quarantine_incomplete` にバックアップと移す先のパスが出る。原因がなくなると、次に開くときに同じバックアップの隣へ移し、控えとその知らせを消し、`db_corrupt` を出す |
 | `TestSaveFailedNotice` | 直接の保存が 1 回失敗したあと（`save_failed` がある）、サーバー経由の保存（`/buffer` を `ok` と答える偽物に差し替え）で知らせが消える。`skipped` と答えたときも消える |
 | `TestModelRetry` | モデルの読み込みに失敗したあと、`get_model()` は同じモデルを 60 秒間再試行しない。別のモデルは直ちに試す（読み込み関数は偽物に差し替え）、`$N3MC_EMBED_MODEL` は効かない |
 | `TestPackaging` | `psutil` が `pyproject.toml` の `dependencies` に入っている |
 | `TestWeakMatches` | 下限を通った結果が 1 件で `min_results: 3` なら弱い候補が 2 件足され、`filter_score` の順に並び、`/search` で `"weak": true` が付き、普通の行の後に来る、`vector_min_cos` 未満の候補は実際の cos で足される（`filter_score` もその cos で計算）、`min_results: 0` では何も足さない、十分な件数が通ったときは足さない、`search_result_limit` が `min_results` より小さければ合計はその上限まで、結果の行と同じ content の候補や、すでに 2 件ある `turn_id` の候補は飛ばす、`filter_score` が `1e-6` 未満の候補（直交するベクトル）は足さない、弱い候補は `pairs` に使わない、空のクエリでは弱い候補も返さない |
+| `TestIterationMarkCjk` | 決まりの版 `"2"` の印がある DB を `/repair` が作り直し、バイグラムの索引で `佐々木`・`時々` が見つかる。2 回目は何も変えず、本文と ID も変わらない |
+| `TestBigramRepair` | `memories_fts_bi` だけに行がない記録を修復する。古い行のバイグラムの索引づけは `max_records` に従い、何度か呼ぶと終わる |
+| `TestModelSnapshot` | 名前での読み込みが失敗し、完全なローカルスナップショットがあるとき、`_load_model` がそのパスから読み込む。なければ元のエラーを出す |
 
+
+### Layer 5: `test_rerank.py`（モデル不要）
+
+偽の並べ直しのモデル（文ごとに決めた点を返す `predict`）を使う。
+
+| テスト | テスト内容 |
+|---|---|
+| 並べ直し | モデルの点の高い行が上に来る。モデルには役割の接頭辞を除いた文が渡る。`score` は変わらず、`rerank_score` に点が入る。`rerank_alpha` 0 では元の順。採点の例外では行をそのまま返し、stderr に `rerank skipped`。モデルが読み込めないときは何も出さない。長い質問は前と後ろの半分を使う。`hybrid_search` で on なら並べ直し、`rerank_enabled: false` なら元の順 |
+| 設定 | 既定値（`rerank_enabled` true、`evidence_gate_enabled` true、`evidence_min_rerank` 0.1、`evidence_min_rerank_latin` 0.02、`pair_dedupe_enabled` true）。範囲外の `rerank_alpha`・`rerank_candidates`・`evidence_min_rerank` と、文字列の `rerank_enabled` は受け付けない |
+| 事実を尋ねる質問 | `いつ`・`誰`・`は` で終わる文・`いくら`・`when`・`how many`・`どれが`・`何日` を含む質問は当たる。`いつか`・`どこか`・`何か`・`何度`・`などの`・依頼の文・空の質問・121 文字以上の質問は当たらない。下限は、かなか漢字（半角カタカナを含む）があれば 0.1、なければ 0.02 |
+| 根拠なし | どの行の点も下限未満の事実の質問で、行がすべて弱い候補になり、`"no_evidence": true`、`pairs` が空、描画に `NO_EVIDENCE_NOTE` が出て `## Top matches` が出ない。1 行でも下限以上なら Top matches のまま。`evidence_gate_enabled: false`、`rerank_enabled: false`、事実を尋ねる質問でないとき、採点の例外のときは判定しない。行が 1 つのときは判定で 1 回だけ採点する |
+| 往復の重複 | `dedupe_pairs=True` で、Top matches に出た記録の分割は往復の中で `_(shown above as [1])_` になり、ほかの分割は本文のまま。`False` では本文が 2 回出る |
+| 同じ content の集約 | 残る行の `id`・`turn_id`・`session_id`・`agent_name`・`rowid` は新しい記録のもの、`score`・`filter_score`・`cos_sim`・`keyword_relevance` は上の位置の行のもの |
+
+標準のテストフィクスチャでは `get_reranker` を読み込み失敗に差し替え、再順位付けのテストは偽モデルを使います。接続先が `no_evidence: true` を返した場合の通知と、キーを含まない旧応答の描画も確認します。
 
 ### 検索・分割・フックコマンドの回帰確認
 
@@ -1470,7 +1573,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 モデルを **Sol** に設定し、以下を貼り付けてください。
 
 ```
-この指示書に従って N3MemoryCore を実装してください。了承済みのインストールとフック登録まで行い、私が確認して信頼する対象の2フックを示してください。信頼後は§6（§6.1〜§6.2を含む）と§7を自律実行し、N3MC v1.9.2 Evidence Reportで報告してください。テスト入力と確認コマンドも自分で実行してください。
+この指示書に従って N3MemoryCore を実装してください。了承済みのインストールとフック登録まで行い、私が確認して信頼する対象の2フックを示してください。信頼後は§6（§6.1〜§6.2を含む）と§7を自律実行し、N3MC v1.10.0 Evidence Reportで報告してください。テスト入力と確認コマンドも自分で実行してください。
 ```
 
 Codexが了承済みの範囲でコード生成・隔離確認・インストール・登録を行います。利用者が2フックを確認して信頼した後、Codexが実機評価と自動テストを実行します。コード生成やCLIの簡易試験だけを自動記憶の動作確認の代わりにしません。Evidence Reportを確認してフェーズ2へ進みます。
@@ -1515,8 +1618,9 @@ N3MemoryCore について：
 > - Codex を起動し直すと、セットアップで登録したフックも読み込まれます。そのため、利用者が使うときと同じ状態で記憶の動きをレビューできます。
 > - 新しいセッションでは、フックが実装時の会話の一部を思い出すことがあります。これは想定どおりです。レビューは、コード、この指示書、実際に実行したコマンドの結果にもとづいて行ってください。
 
-新しいセッションで、モデルを **Astra** に切り替え、以下を貼り付けてください。
+新しいセッションで、モデルを **Astra** に切り替え、以下の ① を貼り付けてください。
 
+①
 ```
 N3MemoryCore をレビューしてください。
 必要に応じて修正してください。
@@ -1525,13 +1629,23 @@ N3MemoryCore は記憶装置と RAG として 10 点満点で何点ですか？
 記憶装置としての評価と RAG としての評価を分けて、スコアカードを生成してください。
 ```
 
+① が終わったら、同じセッションで続けて ② を貼り付けてください。
+
+②
+```
+N3MemoryCoreで、質問された事実が未登録のときに、関連するだけの記録を回答根拠として提示するケースを減らしてください。
+CPUのみで。既存のCLI・フックの互換性と、正解が上位3件に入る成績を維持してください。
+実装方法は任せます。修正前後で誤提示件数、上位3件の成績、検索時間を示してください。
+```
+
 Astra が実際にコマンドを実行し、**記憶装置**（保存・永続性・重複排除）と **RAG**（検索精度・ランキング・ノイズ耐性）の 2 軸でスコアカードを生成します。
 
-> **注意**：記憶装置としては高評価が期待できますが、RAG としては基本実装のため以下が未実装で **RAG 側は 7 点を超えることはまずありません：**
+> **レビュー**: 記憶装置と RAG を個別に採点し、改善点を具体的に示してください。CPU のクロスエンコーダーによる再順位付けは §5 手順 5b を参照してください。
+> 次の項目も改善候補です。
+>
 > - 形態素解析（日本語なら MeCab / SudachiPy 等）による適切なトークン分割
 > - 言語特化 embedding モデル（multilingual-e5-large 等）への切り替え
 > - 高度なチャンキング戦略（言語・文書構造に応じた分割）
-> - リランキング（Cross-Encoder、Cohere Rerank、LLM 等による検索結果の再順位付け）
 >
 > 甘い採点は改善機会を失わせるため、厳格に評価してください。**スコアに関わらず、Astra に何が足りないかを具体的に指摘してもらい、改善点を必ず相談してください。**
 

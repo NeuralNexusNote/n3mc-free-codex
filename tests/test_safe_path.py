@@ -1,88 +1,93 @@
-"""Safe import path: files in the current folder must not run inside N3MC (no model needed)."""
+"""Exercise the CLI entry points from outside and inside the package checkout."""
+import ast
 import os
-import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PKG = os.path.join(ROOT, "n3memorycore_free_codex")
-SHADOWS = ["argparse", "shlex", "queue", "fastapi", "pydantic", "sqlite_vec", "numpy", "uvicorn"]
+import n3memorycore_free_codex
+from n3memorycore_free_codex.paths import python_cmd
 
 
-def _entry_modules():
-    out = []
-    for name in sorted(os.listdir(PKG)):
-        if name.endswith(".py"):
-            src = open(os.path.join(PKG, name), encoding="utf-8").read()
-            if re.search(r'if __name__ == "__main__":\s*\n\s*(?:_?sys)\.exit', src):
-                out.append(name)
-    return out
-
-
-def _env(tmp):
-    e = dict(os.environ)
-    e.pop("PYTHONPATH", None)
-    e["N3MC_FREE_CODEX_HOME"] = os.path.join(str(tmp), "data")
-    e["HOME"] = e["USERPROFILE"] = os.path.join(str(tmp), "home")
-    return e
+PACKAGE = Path(n3memorycore_free_codex.__file__).parent
+ROOT = PACKAGE.parent
+ENTRY_MODULES = ("n3memory.py", "codex_entry.py")
+SHADOW_NAMES = ("argparse", "shlex", "queue", "fastapi", "pydantic", "sqlite_vec", "numpy", "uvicorn")
 
 
 def test_there_are_entry_modules():
-    mods = _entry_modules()
-    assert "n3memory.py" in mods and "codex_entry.py" in mods
+    entries = set()
+    for path in PACKAGE.rglob("*.py"):
+        last = ast.parse(path.read_text(encoding="utf-8")).body[-1]
+        if isinstance(last, ast.If) and ast.unparse(last.test) == "__name__ == '__main__'":
+            entries.add(path.name)
+    assert set(ENTRY_MODULES) <= entries
 
 
-@pytest.mark.parametrize("name", ["n3memory.py", "codex_entry.py"])
+@pytest.mark.parametrize("name", ENTRY_MODULES)
 def test_entry_module_starts_with_the_safe_path_block(name):
-    src = open(os.path.join(PKG, name), encoding="utf-8").read()
-    body = src.split('"""', 2)[2]  # after the docstring
-    stmts = [ln for ln in body.splitlines() if ln.strip()]
-    assert stmts[0] == "import os as _os" and stmts[1] == "import sys as _sys"
-    assert stmts[2] == 'if __name__ == "__main__":'
-    assert "del _sys.path[0]" in body
+    source = (PACKAGE / name).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    assert ast.get_docstring(tree)
+    first, second, guard = tree.body[1:4]
+    assert ast.unparse(first) == "import os as _os"
+    assert ast.unparse(second) == "import sys as _sys"
+    assert isinstance(guard, ast.If) and ast.unparse(guard.test) == "__name__ == '__main__'"
+    assert any(isinstance(node, ast.Delete) and ast.unparse(node) == "del _sys.path[0]"
+               for node in ast.walk(guard))
 
 
-def _make_shadows(folder):
-    os.makedirs(folder, exist_ok=True)
-    for m in SHADOWS:
-        with open(os.path.join(folder, m + ".py"), "w") as f:
-            f.write(f"open({os.path.join(str(folder), 'RAN_' + m)!r}, 'w').write('x')\nraise ImportError('shadow')\n")
+@pytest.fixture
+def shadow_folder(tmp_path):
+    folder = tmp_path / "shadow"
+    folder.mkdir()
+    for name in SHADOW_NAMES:
+        (folder / f"{name}.py").write_text(
+            f"open({(name + '.ran')!r}, 'w').close()\nraise ImportError('shadow module executed')\n",
+            encoding="utf-8",
+        )
+    return folder
 
 
-def test_files_in_the_current_folder_do_not_run(tmp_path):
-    work = tmp_path / "work"
-    _make_shadows(work)
-    r = subprocess.run([sys.executable, "-m", "n3memorycore_free_codex.n3memory", "--help"], cwd=work,
-                       env={**_env(tmp_path), "PYTHONPATH": ROOT}, capture_output=True, text=True)
-    assert r.returncode == 0 and "usage" in r.stdout
-    assert not [f for f in os.listdir(work) if f.startswith("RAN_")]
+def _run_python(cwd, *args):
+    # The autouse fixture supplies an isolated HOME, USERPROFILE and N3MC_FREE_CODEX_HOME.
+    env = dict(os.environ)
+    for name in ("PYTHONPATH", "PYTHONSAFEPATH"):
+        env.pop(name, None)
+    return subprocess.run([sys.executable, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
 
 
-def test_without_the_block_they_would_run(tmp_path):
-    work = tmp_path / "work"
-    _make_shadows(work)
-    subprocess.run([sys.executable, "-c", "import shlex"], cwd=work, env=_env(tmp_path), capture_output=True)
-    assert os.path.exists(work / "RAN_shlex")
+def test_files_in_the_current_folder_do_not_run(shadow_folder):
+    result = _run_python(shadow_folder, "-m", "n3memorycore_free_codex.n3memory", "--help")
+    assert result.returncode == 0, result.stderr
+    assert "usage" in result.stdout.lower()
+    assert not list(shadow_folder.glob("*.ran"))
 
 
-def test_a_source_checkout_run_in_place_still_works(tmp_path):
-    r = subprocess.run([sys.executable, "-m", "n3memorycore_free_codex.n3memory", "--help"], cwd=ROOT,
-                       env=_env(tmp_path), capture_output=True, text=True)
-    assert r.returncode == 0
+def test_without_the_block_they_would_run(shadow_folder):
+    result = _run_python(shadow_folder, "-c", "import shlex")
+    assert result.returncode != 0
+    assert (shadow_folder / "shlex.ran").is_file()
+
+
+def test_a_source_checkout_run_in_place_still_works():
+    for name in ENTRY_MODULES:
+        module = f"n3memorycore_free_codex.{Path(name).stem}"
+        result = _run_python(ROOT, "-m", module, "--help")
+        assert result.returncode == 0, result.stderr
+        assert "usage" in result.stdout.lower()
 
 
 def test_children_are_started_with_dash_P_outside_a_checkout(tmp_path, monkeypatch):
-    from n3memorycore_free_codex.paths import python_cmd
     monkeypatch.chdir(tmp_path)
-    assert python_cmd() == ([sys.executable, "-P"] if sys.version_info >= (3, 11) else [sys.executable])
+    expected = [sys.executable, "-P"] if sys.version_info >= (3, 11) else [sys.executable]
+    assert python_cmd() == expected
     monkeypatch.chdir(ROOT)
     assert python_cmd() == [sys.executable]
 
 
 def test_no_child_is_started_without_python_cmd():
-    for dirpath, _d, files in os.walk(PKG):
-        for f in files:
-            if f.endswith(".py"):
-                assert "[sys.executable," not in open(os.path.join(dirpath, f), encoding="utf-8").read()
+    for path in PACKAGE.rglob("*.py"):
+        assert "[sys.executable," not in path.read_text(encoding="utf-8"), path

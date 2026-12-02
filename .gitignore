@@ -250,4 +250,5 @@ test_artifacts/review_20261118/retrieval-*/
 
 # Temporary verification data
 .pytest-tmp*/
+.pytest-score-*/
 .review-tmp/
