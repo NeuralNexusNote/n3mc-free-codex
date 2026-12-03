@@ -39,7 +39,7 @@ python -m pip install -e ".[test]"
 python -m n3memorycore_free_codex.n3memory --init
 ```
 
-5. Windows のデスクトップ版でフック登録後に再起動を案内するときは、セットアップのチャットに次の見出しと手順をそのまま表示します。
+5. Codex の再起動やフックの信頼を利用者に求める前に、インストール・登録・信頼前に実行できる検査をすべて終えます。テストやダウンロードなど、セットアップで開始したコマンドとバックグラウンド処理の終了結果を確認します。常駐サーバーを起動した場合は、起動完了を確認します。必須処理が失敗した場合や実行中の場合は、状況を報告し、再起動は求めません。フックの信頼を監視するバックグラウンド処理は起動しません。準備が整い、Windows のデスクトップ版で再起動が必要な場合は、このターンの最終返信を次の順序で表示します。最初に「ここまでの確認結果」として、インストールとフック登録の結果、実施した検査とその結果、信頼後の実機確認など残っている項目を示します。同じ返信の最後の節に、以下の警告見出しと再起動・信頼の手順を表示します。その節でターンを終え、利用者が戻ってから検証を再開します。
 
    **⚠️ Codex を完全に終了して開き直してください**
 
@@ -87,8 +87,6 @@ WindowsがUACの確認を出した場合は、そのOSの確認を許可する�
 モデルのキャッシュは次回以降も使います。初回ダウンロードに数分かかる場合は、その待ちを説明します。フック登録・検証が終わる前に、導入成功と報告しません。
 
 モデル名での読み込みが失敗した場合は、同じモデルのローカルスナップショットを通信なしで探し、そのパスから読み込みます。通信できなくても完全なキャッシュがあれば CPU で埋め込みを生成できることを確認します。キャッシュからも読み込めない場合は 後述の読み込み失敗時の処理に従います。
-
-単独運用では CPU の再順位付けモデル `hotchpotch/japanese-reranker-xsmall-v2`（約150 MB）を初回だけ取得します。取得・読み込みに失敗しても検索を続けます。追加の Python パッケージは不要です（§5 手順 5b）。
 
 自動保存の代わりや、Codexが実行できる確認の代わりとして、手動の `--buffer`・`--search`・`--list` を利用者に案内しません。本書のコマンドは実装担当AIが実行する指示・例です。
 
@@ -346,8 +344,6 @@ from .core.processor import (
 
 `paths.py` は `N3MC_FREE_CODEX_HOME` または `~/.n3mc-free-codex` から絶対パスを確定します。
 
-`set_rerank_model(name)` は設定の `rerank_model` を受け取り、名前が変わったら保持中のモデルと失敗時刻をリセットします。`get_reranker()` は同じモデルを再利用し、読み込み失敗から60秒間は再試行しません。設定を読み込むときに名前を渡し、モデルの読み込みは単独運用の常駐サーバー内で行います。
-
 ### 常駐型 FastAPI サーバー
 - **ポート**: デフォルト `18526`（`config.json` の `server_port` で変更可）。同じ PC で別の N3MC（Pro 版など）を動かすときは、フォルダごとに `server_port` を分けること。
 - **待ち受けアドレス**: `bind_host`（既定 `127.0.0.1`）。**既定のまま使うこと。** サーバーの API（検索・一覧・`/shutdown` 等）には認証がないため、ほかの値にするとネットワークから届く。`127.0.0.1` 以外が設定されていたら、起動時に stderr へ警告を出す。
@@ -499,14 +495,6 @@ PRAGMA wal_autocheckpoint = 1000;
   "reply_sim_floor":      0.80,
   "reply_sim_span":       0.15,
   "weak_related_bonus":   0.025,
-  "rerank_enabled":       true,
-  "rerank_model":         "hotchpotch/japanese-reranker-xsmall-v2",
-  "rerank_alpha":         0.6,
-  "rerank_query_chars":   300,
-  "rerank_candidates":    20,
-  "evidence_gate_enabled": true,
-  "evidence_min_rerank":  0.1,
-  "evidence_min_rerank_latin": 0.02,
   "pair_dedupe_enabled":  true
 }
 ```
@@ -522,10 +510,9 @@ PRAGMA wal_autocheckpoint = 1000;
 - `version_order_enabled` / `version_sim_threshold` / `version_min_chars`: 同じ内容の新しい版を上に並べる処理（§5）。`0.98` も `multilingual-e5-base` で測った値。
 - `reply_sim_rerank_enabled` / `reply_sim_alpha` / `reply_sim_floor` / `reply_sim_span`: 返答との近さで並べ直す処理（§5「検索結果の絞り込みと並べ方」の 2b）。既定は off。`0.80` と `0.15` は `multilingual-e5-base` で測った値で、埋め込みのモデルを替えるとコサインの分布が変わるので、測り直す。
 - `weak_related_bonus`: 弱い候補を補うときの関連語の加点の重み（規定値 `0.025`、§5「検索結果の絞り込みと並べ替え」の手順 7）。`0` で加点しない。
-- `rerank_enabled` / `rerank_model` / `rerank_alpha` / `rerank_query_chars` / `rerank_candidates`: CPU のクロスエンコーダーで上位の結果を並べ直す処理（§5 の手順 5b）。`false` で並べ直さない。
-- `evidence_gate_enabled` / `evidence_min_rerank` / `evidence_min_rerank_latin`: 答えになる記録のない事実の質問で、行を Top matches に出さない処理（§5 の手順 6b）。下限は、かなか漢字を含む質問が `evidence_min_rerank`、含まない質問が `evidence_min_rerank_latin`。`rerank_enabled` が `false` のときは働かない。
-  単独運用では、同じ判定が有効なとき、補足文脈の組み立て後に、価格・通貨・連絡先（電話番号、メールアドレス）・誕生日・開館時刻・設計者への直接の質問を追加で確認する。候補と表示対象の同一ターンに該当する値がない場合は弱い候補に移し、そのターンの補足を回答根拠から外す。質問文に例示された値は根拠にしない。誕生日・開館時刻・設計者は、同じ質問への短い回答も確認する。すべてが弱い候補になった場合は no_evidence を返す。
 - `pair_dedupe_enabled`: Top matches に出した分割を、Q-A の往復でもう一度出さない（§5「Q-A ペアリング契約」5）。
+
+既存の `config.json` に残っているクロスエンコーダーと根拠判定の設定は、読み込み時に無視します。
 - v1.3.x の `dedup_threshold` と `context_char_limit` は**廃止**。既存の `config.json` に残っていても読まれない（消さなくてよい）。
 - 値は引用符を付けずに書く（`"vector_min_cos": 0.83`）。型が違う値や許される範囲外の値は無視される（§3.5「許される値」）。
 - `config.json` を書き換えると `code_version` が変わり、次のコマンドでサーバーが自動で起動し直して新しい値が効く。
@@ -870,10 +857,8 @@ db_path = base_dir + "\\data\\memory.db" # NG
 | `min_results` | 整数 | ≥ 0 |
 | `half_life_days` | 数値（int または float） | > 0 |
 | `bm25_min_threshold` | 数値 | ≥ 0 |
-| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `reply_sim_alpha`, `reply_sim_floor`, `rerank_alpha`, `evidence_min_rerank`, `evidence_min_rerank_latin`, `weak_related_bonus` | 数値 | 0〜1 |
+| `min_score`, `vector_min_cos`, `relative_min_score_ratio`, `version_sim_threshold`, `reply_sim_alpha`, `reply_sim_floor`, `weak_related_bonus` | 数値 | 0〜1 |
 | `reply_sim_span` | 数値 | > 0 |
-| `rerank_query_chars` | 整数 | 20〜2000 |
-| `rerank_candidates` | 整数 | 2〜1365 |
 
 - 「整数」は JSON の整数（`2000`）のこと。`2000.0` のような float は、値が整数であっても**受け付けない**。これらのキーはスライスの境界や件数として使われる（`user_text[:search_query_max_chars]`）。`2000.0` を受け付けると、そのあと `--hook-submit` はすべて検索の前に `TypeError` で失敗し、ユーザーのメッセージは DB に届かない（`audit.log` にしか残らない）。負の `server_port` や `half_life_days: 0` も確認を通してはならない。
 - 範囲外の値は型の違う値とまったく同じに扱う: そのキーだけ既定値を使い、知らせ `config_type` にそのキーを出す。
@@ -1117,7 +1102,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
   ],
   "pairs": {"<turn_id>": [{"id": "...", "content": "...", "timestamp": "..."}, ...]},
   "pairs_omitted": {"<turn_id>": <pair_max_chars で省略した分割の数>},
-  "no_evidence": true,  // §5 の手順 6b で根拠なしとしたときだけ入る
+  "no_evidence": true,  // 接続先が返した場合のみ使う。単独運用の応答には含めない
   "pairs_incomplete": true  // 補足の往復を取得できない場合だけ入る。通常の文字数上限は pairs_omitted に入る。
 }
 
@@ -1222,7 +1207,7 @@ UserPromptSubmit では、検索前の修復・検索・結果の整形で予期
    - 省略の行は `pairs_omitted` にある往復の最後に出す。
    - **弱い候補**: `weak: true` の行は、Top matches の後、Q-A の往復の前に、`## Possibly related (weak matches — may be unrelated)` の見出しの下に、同じ `## [n] score=… saved=… <agent_name>` の形で出す。番号は Top matches から続ける（ブロックの中で `[n]` は重ならない）。見出しは弱い候補が 1 件以上あるときだけ出す。
    - **Top matches が 0 件で弱い候補があるとき**: Top matches のブロック（`## Top matches` の見出しと版の一文）の代わりに `_No relevant memories found._` を出し、その後に弱い候補の見出しと行を `[1]` から出す。どちらも 0 件のときは、`_No relevant memories found._` だけ。
-   - **根拠なし（`"no_evidence": true`、§5 の手順 6b）**: `_No relevant memories found._` の次の行に `NO_EVIDENCE_NOTE`（`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`）を出し、そのあとに弱い候補を出す。
+   - **根拠なし（`"no_evidence": true`、接続先の応答）**: `_No relevant memories found._` の次の行に `NO_EVIDENCE_NOTE`（`_(No stored record answers this question; the rows below are only related. Do not take a date, number or decision from them as the answer.)_`）を出し、そのあとに弱い候補を出す。
    - **往復内の重複表示**: `pair_dedupe_enabled` が true のとき、Top matches に表示済みの分割と同じ `id` の分割は、往復内では `_(shown above as [1])_`（番号は対応する Top match）で示します。API の `results` と `pairs` はそのまま返し、CLI と発言フックの描画時だけ置き換えます。
 3. **スキーマ**: `memories.turn_id TEXT` 列 + `idx_memories_turn_id` インデックス。`insert_memory(..., turn_id=None)` はキーワード専用引数。取得には `get_memories_by_turn_id(conn, turn_id)` を使用します。
 
@@ -1252,25 +1237,12 @@ UserPromptSubmit では、検索前の修復・検索・結果の整形で予期
    - 0.98 の根拠（multilingual-e5-base で測定）: 同じ設定の新旧 1.0、形が同じで中身の違う設定 0.88〜0.91、1 つの返答の中の違う項目は最大 0.95。**質問の文だけでは比べない**（「X の設定を作成して」と「Y の設定を作成して」は 0.985 になるため）。
    - 限界: 書き出しだけ同じ往復も版とみなされうる。全文を書き直さない新版（代表の分割が変わらない）は検出しない。
 4. **相対の足切り**: **`filter_score`** が、最も高い `filter_score` の `relative_min_score_ratio`（0.6）倍未満の結果を捨てる。ただし `_version_group` の印の付いた行は落とさない（古い版も残す）。手順 3 は位置の間で行を動かし、各位置は自分の `score` を保つ。`filter_score` も同じように位置とともに動く。
-5. **完全に同じ content の集約（`_collapse_identical_content`）**: content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim`、`keyword_relevance`、`_version_group`、`rerank_score`）はその位置の行のままにし、**それ以外のすべての値**（`id`、`timestamp`、`turn_id`、`rowid`、`session_id`、`agent_name` など）は**新しい記録**（`timestamp` が新しい。同じなら `id` が大きい）の行から取る。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `agent_name` は古い記録のものになり、差し込みの出典と、`id` で引いた記録が食い違う。
-   - **5b. クロスエンコーダーによる並べ直し（`rerank_enabled` が true のとき。既定は true）**: 結果が 2 件以上あるとき、上から `rerank_candidates`（20）件を並べ直し、残りはその後ろにそのまま付ける。
-     - **モデル**: `hotchpotch/japanese-reranker-xsmall-v2`（`sentence_transformers.CrossEncoder(name, max_length=512, device="cpu")`、名前は `rerank_model`）。常駐サーバーだけが読み込む。サーバーは起動のときに、`rerank_enabled` が true なら、埋め込みモデルの次に読み込む。読み込めないときは stderr に 1 行出し、60 秒は読み込み直さない（埋め込みモデルと同じ決まり）。採点は `predict(pairs, batch_size=16)`。
-     - **点**: 行ごとに、質問と、役割の接頭辞（`[user] `、`[claude 2/5] `、`[note] ` など）を除いた `content` の組をモデルに渡す。質問は `rerank_query_chars`（300）字以下ならそのまま、長ければ前の半分と後ろの半分を ` … ` でつないだもの（`rerank_query_text`）。並べる値は `rerank_alpha × モデルの点 + (1 − rerank_alpha) × filter_score ÷ その中でいちばん高い filter_score`（`rerank_alpha` 0.6）で、大きい順。同じなら `(timestamp, id)` の新しいほうが先。 `rerank_alpha: 0` では元の順を保ち、根拠判定に使うモデルの点だけを記録します。
-     - **変えないもの**: 行の `score` と `filter_score` は書き換えない。モデルの点は行の内部の値 `rerank_score` に入れる（`/search` の応答と差し込みの文には出さない）。
-     - **版**: 並べ直して順が変わったら、`version_order_enabled` が true のとき、手順 3 の版の並べ替えをもう一度かける（新しい版を上に戻す）。
-     - **失敗したとき**: モデルが読み込めない、採点が例外を出す（stderr に `Warning: rerank skipped (...)`。読み込めないときは出さない）、のどちらでも、行の順を変えない。このとき行に `rerank_score` は付かない。
+5. **完全に同じ content の集約（`_collapse_identical_content`）**: content が完全に同じ結果は、いちばん上の位置に 1 件だけ残す。残す行の**順位の値**（`score`、`filter_score`、`cos_sim`、`keyword_relevance`、`_version_group`）はその位置の行のままにし、**それ以外のすべての値**（`id`、`timestamp`、`turn_id`、`rowid`、`session_id`、`agent_name` など）は**新しい記録**（`timestamp` が新しい。同じなら `id` が大きい）の行から取る。理由: 一部の値だけを移すと、行の `id` は新しい記録なのに `session_id` や `agent_name` は古い記録のものになり、差し込みの出典と、`id` で引いた記録が食い違う。
 6. **turn_id ごとの 2 件の上限**（上記「Top-K のチャンク重複対策」）と `search_result_limit`。
-   - **6b. 答えになる記録のない事実の質問（`evidence_gate_enabled` と `rerank_enabled` が true のとき）**: 尋ねられた事実が保存されていないとき、話題が近いだけの記録を Top matches（答えに使う行）として出さない。
-     - 「根拠なし」は、今回の検索で取得した候補についての判定です。
-     - **事実を尋ねる質問**（`is_fact_question(query)`）: 前後の空白を除いた質問が 1〜120 文字で、次のどれかを含む。`いつ`（`いつか`・`いつでも`・`いつも`・`いつまでも` を除く）、`誰`・`だれ`（`か`・`でも`・`も` が続くものを除く）、`どこ`（`どこか`・`どこでも`・`どこにも`・`どこも` を除く）、`どちら`、`どっち`、`いくら`（`いくらでも`・`いくらか` を除く）、`何` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳・色・語・階・台・枚・本・社）か助詞（の・を・に・で（`でも` を除く）・が・は）が続くもの、`なに`（`なにか`・`なにも`・`なにより` を除く）、`なん` のあとに助数詞（日・時・曜・番・人・円・回・年・月・件・個・名・分・歳）が続くもの、`どの`（前が `な` のもの（`などの`）と `どのよう` を除く）、`どれ` のあとに `が`・`を`・`に`・`で`・`は`・`です`・`くらい`・`ぐらい`・`?`・`？`・文の終わりが続くもの、文の終わりの `は`（`?`・`？` が続いてもよい）、英語の `who`・`when`・`where`・`which`・`what`・`how much`・`how many`・`how long`・`how old`（語の境界で、大文字と小文字を区別しない）。正規表現は `_FACT_QUESTION_RE` に 1 つにまとめる。
-     - **判定**（`_no_evidence`）: 事実を尋ねる質問で、手順 6 のあとの行のうち `rerank_score` がいちばん高い行でも下限（`evidence_floor(query, cfg)`）未満なら、根拠なしとする。下限は、質問にかなか漢字（U+3040〜30FF、U+31F0〜31FF、U+3400〜4DBF、U+4E00〜9FFF、U+F900〜FAFF、U+FF66〜FF9F）が 1 字でもあれば `evidence_min_rerank`（0.1）、なければ `evidence_min_rerank_latin`（0.02）。行が 1 つで並べ直しが動かなかったときは、ここでその行だけを手順 5b と同じ形で採点する。行が 2 つ以上あるのに `rerank_score` がない（並べ直しが失敗した）とき、採点が例外を出したとき（stderr に `Warning: evidence check skipped (...)`。モデルが読み込めないときは出さない）は、判定しない。
-     - **根拠なしのとき**: 上から `min(min_results, search_result_limit)` 件の行を弱い候補（`_weak`）にし、ほかの行はなくす。記録は消さない。手順 7 の補充は、その行を数に入れてから行う。往復（手順 8）は弱い候補から選ばないので出ない。結果に `"no_evidence": true` を入れる。
-     - **変えないもの**: 事実を尋ねる質問でないとき、`rerank_score` が 1 行でも下限以上のとき、並べ直しを使わないときは、手順 6 のまま。
-     - 理由: 並べ直しのモデルは質問と答えの組で学習しているので、依頼や感想のような会話の発言には、答えになる記録にも低い点を付ける。すべての質問を点で切ると、会話の質問の正解が上位から落ちる。事実を尋ねる質問では、答えのない質問の行の点は低く、答えのある行の点は高い。かなも漢字も含まない質問（英語）では、答えになる記録にもモデルが低めの点を付けるので、下限を別にする。
-7. **弱い候補による最低件数の補充**: 手順 6（6b を含む）の後に残った結果（6b で弱い候補にした行も数える）が `min(min_results, search_result_limit)` 件に満たないとき、**この検索で取得したが手順 1・2・4 で落ちた候補**から、足りない分を足す。
+7. **弱い候補による最低件数の補充**: 手順 6の後に残った結果が `min(min_results, search_result_limit)` 件に満たないとき、**この検索で取得したが手順 1・2・4 で落ちた候補**から、足りない分を足す。
    - 弱い候補になるのは、手順 1 の `vector_min_cos` で落ちたベクトル候補（**実際の `cos_sim` で計算する**。FTS のみヒットとしての `0.0` ではない）と、`min_score`（手順 2）・相対の足切り（手順 4）で落ちた結果。手順 1 で落ちて FTS にもヒットした記録は、実際の `cos_sim` と `keyword_relevance` を持つ 1 件の候補とする。`filter_score` が `1e-6` 未満（類似度もキーワードも寄与なし。float32 のベクトルの L2 → cos の変換では、直交するベクトルでも約 `1e-7` が残るので、ちょうど `0` とは比べない）の候補は足さない。`since` / `until` の範囲は普通の結果と同じく効く（弱い候補も同じ絞り込み済みの検索から来る）。
    - **`filter_score` に次の関連語の加点を足した値の高い順**に取る（加点のない候補は `filter_score` だけ。同じ値なら `(timestamp, id)` の新しいほうが先）。`score` は普通の結果と同じ式で計算して `score=` に表示するが、弱い候補の並び順には使わない。加点は並び順にだけ使い、`filter_score`・`score` には入れない。採用の下限（`1e-6`）は加点前の `filter_score` で見る。
-   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 6 の後の結果（6b で弱い候補にした行を含む）の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。各行の本文を `fts_index_text` に通して小文字にし、質問のバイグラムの語と同じ規則（`build_bigram_query` の語の分け方）で語の集合にする。種の往復の 2 つ以上に現れ、小文字にした質問のバイグラムの語に含まれない語を**関連語**とする。手順 6 の後の結果と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 6 までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。 ほかの語が残る場合は英語の機能語を除きます。
+   - **関連語の加点**（`weak_related_bonus`、規定値 `0.025`。`0` で行わない）: 手順 6 の後の結果の先頭 3 行のうち `turn_id` のある行を、`turn_id` ごとに最初の 1 行だけ取る（種の行）。種の往復が 2 つ未満なら加点しない。各行の本文を `fts_index_text` に通して小文字にし、質問のバイグラムの語と同じ規則（`build_bigram_query` の語の分け方）で語の集合にする。種の往復の 2 つ以上に現れ、小文字にした質問のバイグラムの語に含まれない語を**関連語**とする。手順 6 の後の結果と、採用できる弱い候補（`filter_score` が `1e-6` 以上で結果にない行）を合わせた N 行について、各行が含む関連語を求め、df をその語を含む行の数として、df ≤ N / 4 の語だけに IDF = log(1 + (N − df + 0.5) / (df + 0.5)) を与える。弱い候補ごとに、含む関連語の IDF の大きいほうから 2 個を足し、`weak_related_bonus` を掛けた値を加点とする。使うのはこの検索で取得済みの行だけで、SQL もモデルも追加で呼ばない。手順 6 までの結果とその順は変えない。理由: 何回かの往復に分けて話した事実（複数セッションの会話）では、答えの往復が質問の語を含まず、下限を下回ることが多い。上位の別々の往復が共有する珍しい語は、同じ話題の別の往復を指す。 ほかの語が残る場合は英語の機能語を除きます。
    - 手順 5（同じ content の集約）と手順 6（turn_id ごとに 2 件まで）は、足す行にも、**すでに結果にある行と合わせて**当てる。content が結果の行と同じ候補や、その `turn_id` の行がすでに結果に 2 件ある候補は飛ばして次を見る。
    - 合計が `min(min_results, search_result_limit)` に達するか、候補がなくなったら止める。足した行にはすべて `_weak` の印を付ける（`/search` では `"weak": true`、§4.5）。弱い候補は常に普通の行のすべてより後に来る。
    - `min_results: 0` ではこの手順を行わない。空のクエリには候補がないので、何も返さない。
@@ -1293,7 +1265,7 @@ UserPromptSubmit では、検索前の修復・検索・結果の整形で予期
 
 設定を変える試験は最後にまとめ、HOME／USERPROFILEを替える場合も `HF_HOME` を維持し、対象ごとに同じモデルと常駐サーバーを使い回します。修正中は関係するテストを実行し、修正完了後に§7全体を1回実行します。
 
-報告には導入・登録の場所とコマンド、利用者の信頼状態、§6各項目の実測根拠、§6.1〜§6.2の実機結果、§7の成功・失敗・スキップ件数を記載します。信頼待ちなら、最初に確認画面と対象の2フックを明示します。利用者が信頼後に戻ったら、追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行します。Free Codex単独の生成試験では、§6は項目1〜10と§6.1〜§6.2で判定します。項目11は接続運用を依頼された場合だけ行う追加試験です。単独試験では他製品を探したり、その配布物の有無を保留理由として報告したりしません。両節の必須項目がすべて合格したら、Codexは検証結果とともに「次のセッションから保存できます。」と表示します。不合格・未確認があれば該当項目を報告し、この完了メッセージは表示しません。確認コマンドはCodexが実行します。実機の根拠なしに自動記憶が動くと断言しません。Codexで実際に必要と確認した信頼・再起動の操作と、その行い方を案内します。
+報告には導入・登録の場所とコマンド、利用者の信頼状態、§6各項目の実測根拠、§6.1〜§6.2の実機結果、§7の成功・失敗・スキップ件数を記載します。信頼待ちなら、セットアップの手順5の順に従います。最初にここまでの確認結果を報告し、同じ返信の最後の節で、必要な再起動手順と、確認画面・対象の2フックを示します。利用者が信頼後に戻ったら、追加の依頼を待たずに§6（§6.1〜§6.2を含む）、§7の順に実行します。Free Codex単独の生成試験では、§6は項目1〜10と§6.1〜§6.2で判定します。項目11は接続運用を依頼された場合だけ行う追加試験です。単独試験では他製品を探したり、その配布物の有無を保留理由として報告したりしません。両節の必須項目がすべて合格したら、Codexは検証結果とともに「次のセッションから保存できます。」と表示します。不合格・未確認があれば該当項目を報告し、この完了メッセージは表示しません。確認コマンドはCodexが実行します。実機の根拠なしに自動記憶が動くと断言しません。Codexで実際に必要と確認した信頼・再起動の操作と、その行い方を案内します。
 
 1. **常駐速度 & プロセス管理**: `--search` の応答時間を計測し記録せよ（達成目標: CPU 環境で 2.0s 以内）。PIDファイルの生成・削除・再起動が正常に機能することを確認せよ。
 
@@ -1500,20 +1472,14 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | `TestModelSnapshot` | 名前での読み込みが失敗し、完全なローカルスナップショットがあるとき、`_load_model` がそのパスから読み込む。なければ元のエラーを出す |
 
 
-### Layer 5: `test_rerank.py`（モデル不要）
-
-偽の並べ直しのモデル（文ごとに決めた点を返す `predict`）を使う。
+### Layer 5: `test_result_shaping.py`（モデル不要）
 
 | テスト | テスト内容 |
 |---|---|
-| 並べ直し | モデルの点の高い行が上に来る。モデルには役割の接頭辞を除いた文が渡る。`score` は変わらず、`rerank_score` に点が入る。`rerank_alpha` 0 では元の順。採点の例外では行をそのまま返し、stderr に `rerank skipped`。モデルが読み込めないときは何も出さない。長い質問は前と後ろの半分を使う。`hybrid_search` で on なら並べ直し、`rerank_enabled: false` なら元の順 |
-| 設定 | 既定値（`rerank_enabled` true、`evidence_gate_enabled` true、`evidence_min_rerank` 0.1、`evidence_min_rerank_latin` 0.02、`pair_dedupe_enabled` true）。範囲外の `rerank_alpha`・`rerank_candidates`・`evidence_min_rerank` と、文字列の `rerank_enabled` は受け付けない |
-| 事実を尋ねる質問 | `いつ`・`誰`・`は` で終わる文・`いくら`・`when`・`how many`・`どれが`・`何日` を含む質問は当たる。`いつか`・`どこか`・`何か`・`何度`・`などの`・依頼の文・空の質問・121 文字以上の質問は当たらない。下限は、かなか漢字（半角カタカナを含む）があれば 0.1、なければ 0.02 |
-| 根拠なし | どの行の点も下限未満の事実の質問で、行がすべて弱い候補になり、`"no_evidence": true`、`pairs` が空、描画に `NO_EVIDENCE_NOTE` が出て `## Top matches` が出ない。1 行でも下限以上なら Top matches のまま。`evidence_gate_enabled: false`、`rerank_enabled: false`、事実を尋ねる質問でないとき、採点の例外のときは判定しない。行が 1 つのときは判定で 1 回だけ採点する |
 | 往復の重複 | `dedupe_pairs=True` で、Top matches に出た記録の分割は往復の中で `_(shown above as [1])_` になり、ほかの分割は本文のまま。`False` では本文が 2 回出る |
 | 同じ content の集約 | 残る行の `id`・`turn_id`・`session_id`・`agent_name`・`rowid` は新しい記録のもの、`score`・`filter_score`・`cos_sim`・`keyword_relevance` は上の位置の行のもの |
 
-標準のテストフィクスチャでは `get_reranker` を読み込み失敗に差し替え、再順位付けのテストは偽モデルを使います。接続先が `no_evidence: true` を返した場合の通知と、キーを含まない旧応答の描画も確認します。
+接続先が `no_evidence: true` を返した場合の通知と、キーを含まない旧応答の描画も確認します。
 
 ### 検索・分割・フックコマンドの回帰確認
 
@@ -1640,7 +1606,7 @@ CPUのみで。既存のCLI・フックの互換性と、正解が上位3件に�
 
 Astra が実際にコマンドを実行し、**記憶装置**（保存・永続性・重複排除）と **RAG**（検索精度・ランキング・ノイズ耐性）の 2 軸でスコアカードを生成します。
 
-> **レビュー**: 記憶装置と RAG を個別に採点し、改善点を具体的に示してください。CPU のクロスエンコーダーによる再順位付けは §5 手順 5b を参照してください。
+> **レビュー**: 記憶装置と RAG を個別に採点し、改善点を具体的に示してください。
 > 次の項目も改善候補です。
 >
 > - 形態素解析（日本語なら MeCab / SudachiPy 等）による適切なトークン分割

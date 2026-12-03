@@ -5,7 +5,7 @@ User-visible changes to N3MemoryCore Free for Codex.
 ## [1.10.0] - 2026-12-02
 
 - The code is rebuilt from the instruction documents (now `N3MemoryCore_v1.10.0_Free_EN.md` and `N3MemoryCore_v1.10.0_Free_JP.md`).
-- Search results are reranked on the CPU with a cross-encoder (`rerank_enabled`, model `hotchpotch/japanese-reranker-xsmall-v2`). A fact question with no supporting evidence returns no match (`evidence_gate_enabled`). A chunk is not shown twice in one injected block (`pair_dedupe_enabled`). The settings are in `config.json`.
+- Standalone search ranks results using multilingual embeddings and full-text search. The injected context shows each matching chunk once by default (`pair_dedupe_enabled`).
 - A corrupt database is set aside as a backup; a set-aside that stopped half-way is finished before the database is opened.
 - `--reembed` refuses a resume point whose row no longer exists. `--since` and `--until` reject an empty value and an out-of-range time-zone offset.
 - The prompt hook keeps saving the prompt when recall rendering fails.
