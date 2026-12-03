@@ -1,8 +1,8 @@
 """Wait for real Codex hooks to save both sides of a disposable probe turn.
 
-Run this in the implementing Codex task after ``n3mc-free-codex --init`` and before
-asking the user to trust the hooks. A successful exit lets that same task
-continue into the live evaluation and pytest without another user message.
+Run this verification probe after the user confirms both hooks are trusted.
+In the desktop setup workflow, finish the setup jobs and end the turn before
+the user restarts Codex. Do not leave this probe polling in the background.
 """
 
 import argparse

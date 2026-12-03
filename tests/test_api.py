@@ -1,11 +1,13 @@
 """Layer 3: the FastAPI endpoints through TestClient. The client fixture loads the real model."""
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
 from n3memorycore_free_codex import n3memory
 from n3memorycore_free_codex.core import processor
 from n3memorycore_free_codex.core.database import get_connection, init_db, insert_memory
-from tests.conftest import TEST_PORT, use_model
+from tests.conftest import TEST_PORT, FakeModel, basis, use_model
 
 
 @pytest.fixture
@@ -74,6 +76,34 @@ class TestSearch:
                     "filter_score", "cos_sim", "keyword_relevance"):
             assert key in row
         assert 0 < row["score"] <= 1
+
+
+@pytest.mark.parametrize(("query", "content"), [
+    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。"),
+    ("Who designed the annex?", "Mira photographed the annex."),
+])
+def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content):
+    config_file = isolate["data"] / "config.json"
+    legacy = {
+        "server_port": TEST_PORT,
+        "rerank_enabled": True,
+        "rerank_model": "unused-reranker",
+        "evidence_gate_enabled": True,
+        "evidence_min_rerank": 1.0,
+    }
+    config_file.write_text(json.dumps(legacy), encoding="utf-8")
+    use_model(monkeypatch, FakeModel({query: basis(0), content: basis(0)}))
+    with TestClient(n3memory.app, base_url=f"http://127.0.0.1:{TEST_PORT}") as client:
+        assert _buffer(client, content, turn_id="saved-turn")["status"] == "ok"
+        response = client.post("/search", json={"query": query})
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["results"][0]["content"] == content
+    assert result["results"][0]["weak"] is False
+    assert "no_evidence" not in result
+    assert all(json.loads(config_file.read_text(encoding="utf-8"))[key] == value
+               for key, value in legacy.items())
 
 
 class TestRepair:

@@ -50,29 +50,6 @@ def test_blank_windows_are_omitted_before_numbering():
     assert processor.chunk_text("\t  short\r\n") == ["\t  short\r\n"]
 
 
-@pytest.mark.parametrize("query,related,answer", [
-    ("閲覧室の開館時刻は？", "閲覧室の講演は午後2時です。", "閲覧室は午前9時に開館します。"),
-    ("Who designed the annex?", "Mira photographed the annex.", "The annex was designed by Mira."),
-    ("機材の料金はいくら？", "[user] 料金は500円ですか？", "料金は800円です。"),
-])
-def test_evidence_only_uses_values_in_the_same_turn(query, related, answer):
-    rows = [{"turn_id": "a", "content": related}, {"turn_id": "b", "content": "Related record"}]
-    pairs = {"a": [{"content": related}], "b": [{"content": answer}]}
-    checked, visible, omitted = processor._check_fact_evidence(query, rows, pairs, {"a": 1})
-    assert [(r["turn_id"], bool(r.get("weak"))) for r in checked] == [("b", False), ("a", True)]
-    assert visible == {"b": pairs["b"]}
-    assert not omitted
-
-
-def test_short_attribute_answer_needs_matching_question():
-    query = "Who designed the annex?"
-    row = {"turn_id": "a", "content": "The annex is ready."}
-    for prompt, weak in [(query, False), ("Who opened the annex?", True)]:
-        chunks = [{"content": "[user] " + prompt}, {"content": "[claude] Mira Lane."}]
-        checked, _, _ = processor._check_fact_evidence(query, [row], {"a": chunks}, {})
-        assert bool(checked[0].get("weak")) == weak
-
-
 class TestCosineSim:
     def test_identical_vectors(self):
         assert cosine_sim_from_l2(0.0) == 1.0

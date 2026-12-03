@@ -282,134 +282,6 @@ def add_chunk_prefixes(chunks, role) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Cross-encoder rerank (CPU, §5 step 5b)
-# ---------------------------------------------------------------------------
-
-DEFAULT_RERANK_MODEL = "hotchpotch/japanese-reranker-xsmall-v2"
-_reranker = None
-_rerank_name = DEFAULT_RERANK_MODEL
-_rerank_failed_at = None
-_RERANK_PREFIX_RE = re.compile(r"^\[(?:user|claude|note)(?: \d+/\d+)?\] ?")
-
-
-def set_rerank_model(name):
-    """Set the model named by config.json (rerank_model). A changed name drops the loaded model."""
-    global _rerank_name, _reranker, _rerank_failed_at
-    name = name or DEFAULT_RERANK_MODEL
-    if name != _rerank_name:
-        _rerank_name, _reranker, _rerank_failed_at = name, None, None
-
-
-def _load_reranker(name):
-    from sentence_transformers import CrossEncoder
-    return CrossEncoder(name, max_length=512, device="cpu")
-
-
-def get_reranker():
-    """Load the cross-encoder once (CPU). After a failed load, raise at once for MODEL_RETRY_SECONDS."""
-    global _reranker, _rerank_failed_at
-    if _reranker is not None:
-        return _reranker
-    if _rerank_failed_at is not None and time.monotonic() - _rerank_failed_at < MODEL_RETRY_SECONDS:
-        raise RuntimeError("rerank model unavailable")
-    try:
-        _reranker = _load_reranker(_rerank_name)
-        _rerank_failed_at = None
-        return _reranker
-    except Exception as e:  # noqa: BLE001
-        _rerank_failed_at = time.monotonic()
-        print(f"N3MC: could not load the rerank model {_rerank_name} ({type(e).__name__}: {e}); "
-              "results keep their order", file=sys.stderr)
-        raise
-
-
-def rerank_query_text(query, max_chars):
-    """The query the cross-encoder reads: whole when short, else its first and last halves of max_chars."""
-    q = (query or "").strip()
-    if len(q) <= max_chars:
-        return q
-    half = max(1, max_chars // 2)
-    return q[:half] + " … " + q[-half:]
-
-
-def rerank_scores(query, texts):
-    """Relevance of each text to the query (floats; higher = more relevant)."""
-    scores = get_reranker().predict([(query, t) for t in texts], batch_size=16)
-    return [float(x) for x in scores]
-
-
-def _rerank_by_cross_encoder(results, query, cfg):
-    """Reorder the rows by alpha * cross-encoder score + (1 - alpha) * filter_score / top filter_score. Only the
-    order changes (score and filter_score stay); the model's score goes into the internal value rerank_score.
-    A failure of any kind returns the rows as they were (and with no rerank_score)."""
-    if len(results) < 2:
-        return results
-    try:
-        alpha = float(_cfg(cfg, "rerank_alpha"))
-        q = rerank_query_text(query, int(_cfg(cfg, "rerank_query_chars")))
-        ce = rerank_scores(q, [_RERANK_PREFIX_RE.sub("", r["content"], count=1) for r in results])
-        top = max(r["filter_score"] for r in results) or 1.0
-        blend = {id(r): alpha * c + (1 - alpha) * r["filter_score"] / top for r, c in zip(results, ce)}
-        out = results if alpha == 0 else sorted(results, key=lambda r: (
-            blend[id(r)], r.get("timestamp") or "", r.get("id") or ""), reverse=True)
-        for r, c in zip(results, ce):
-            r["rerank_score"] = round(float(c), 6)
-        return out
-    except Exception as e:  # noqa: BLE001
-        if "rerank model unavailable" not in str(e):
-            print(f"Warning: rerank skipped ({type(e).__name__}: {e})", file=sys.stderr)
-        return results
-
-
-# A question that asks for a stored fact (when, who, where, how much, which, what + counter or particle), and not
-# its indefinite forms (いつか, どこか, 何か, 何度, 誰でも ...), or a short question that ends with は.
-_FACT_QUESTION_RE = re.compile(
-    r"いつ(?!か|でも|も|までも)|(?:誰|だれ)(?!か|でも|も)|どこ(?!か|でも|にも|も)|どちら|どっち|いくら(?!でも|か)"
-    r"|何(?=日|時|曜|番|人|円|回|年|月|件|個|名|分|歳|色|語|階|台|枚|本|社|の|を|に|で(?!も)|が|は)"
-    r"|なに(?!か|も|より)|なん(?=日|時|曜|番|人|円|回|年|月|件|個|名|分|歳)|(?<!な)どの(?!よう)"
-    r"|どれ(?=が|を|に|で|は|です|くらい|ぐらい|[?？]|$)|は[?？]?$"
-    r"|\b(?:who|when|where|which|what|how (?:much|many|long|old))\b", re.I)
-FACT_QUESTION_MAX_CHARS = 120
-# Kana and kanji (CJK ideographs, their extensions and compatibility forms, half-width katakana)
-_KANA_KANJI_RE = re.compile(r"[぀-ヿㇰ-ㇿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
-
-
-def is_fact_question(query):
-    """A short question (1-120 characters) that asks for a stored fact (not a request or an opinion)."""
-    q = (query or "").strip()
-    return 0 < len(q) <= FACT_QUESTION_MAX_CHARS and bool(_FACT_QUESTION_RE.search(q))
-
-
-def evidence_floor(query, cfg):
-    """evidence_min_rerank for a question with kana or kanji, evidence_min_rerank_latin for one with neither:
-    the rerank model gives the right English rows lower scores."""
-    if _KANA_KANJI_RE.search(query or ""):
-        return float(_cfg(cfg, "evidence_min_rerank"))
-    return float(_cfg(cfg, "evidence_min_rerank_latin"))
-
-
-def _no_evidence(results, query, cfg):
-    """True when the query is a fact question and no row reaches evidence_floor() by the rerank model. A single
-    row (the rerank does not run for one) is scored here. No judgement when the rerank is off or failed."""
-    if not (_cfg(cfg, "evidence_gate_enabled") and _cfg(cfg, "rerank_enabled")) or not is_fact_question(query):
-        return False
-    scored = [r["rerank_score"] for r in results if "rerank_score" in r]
-    if not scored:
-        if len(results) != 1:
-            return False              # several rows and no score: the rerank failed
-        r = results[0]
-        try:
-            q = rerank_query_text(query, int(_cfg(cfg, "rerank_query_chars")))
-            r["rerank_score"] = round(float(rerank_scores(q, [_RERANK_PREFIX_RE.sub("", r["content"], count=1)])[0]), 6)
-        except Exception as e:  # noqa: BLE001
-            if "rerank model unavailable" not in str(e):
-                print(f"Warning: evidence check skipped ({type(e).__name__}: {e})", file=sys.stderr)
-            return False
-        scored = [r["rerank_score"]]
-    return max(scored) < evidence_floor(query, cfg)
-
-
-# ---------------------------------------------------------------------------
 # Hybrid search
 # ---------------------------------------------------------------------------
 
@@ -419,9 +291,6 @@ _DEFAULTS = {
     "pair_max_chars": 3000, "version_order_enabled": True, "version_sim_threshold": 0.98,
     "version_min_chars": 100, "reply_sim_rerank_enabled": False, "reply_sim_alpha": 0.3,
     "reply_sim_floor": 0.80, "reply_sim_span": 0.15, "weak_related_bonus": 0.025,
-    # Cross-encoder rerank (§5 step 5b), no evidence for a fact question (step 6b), no chunk twice (§5 render)
-    "rerank_enabled": True, "rerank_alpha": 0.6, "rerank_query_chars": 300, "rerank_candidates": 20,
-    "evidence_gate_enabled": True, "evidence_min_rerank": 0.1, "evidence_min_rerank_latin": 0.02,
     "pair_dedupe_enabled": True,
 }
 
@@ -555,7 +424,7 @@ def rerank_by_reply_similarity(conn, results, query_vec, cfg):
         return results
 
 
-_RANK_KEYS = ("score", "filter_score", "cos_sim", "keyword_relevance", "_version_group", "rerank_score")
+_RANK_KEYS = ("score", "filter_score", "cos_sim", "keyword_relevance", "_version_group")
 
 
 def _collapse_identical_content(results):
@@ -680,78 +549,6 @@ def _related_evidence_bonus(query, top_matches, pool, weight, stopwords=False):
             for rid, matched in candidates.items() if matched}
 
 
-# Only apply a value check to direct questions with a recognizable answer type.
-# Each expression is searched within visible records from the same turn.
-_BIRTH_DATE = (r"(?:\d{1,2}月\s*\d{1,2}日|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|"
-               r"(?:Jan\w*|Feb\w*|Mar\w*|Apr\w*|May|Jun\w*|Jul\w*|Aug\w*|Sep\w*|Oct\w*|Nov\w*|Dec\w*)"
-               r"\s+\d{1,2}\b)")
-_OPEN_TIME = r"(?:\d{1,2}\s*(?:時|[:：]\d{2}|\s*[ap]\.?m\b)|正午|午前零時|\b(?:noon|midnight)\b)"
-_DESIGN_NAME = r"(?-i:[A-Z][\w'-]*|[一-龯ァ-ヺ][一-龯ぁ-ゖァ-ヺー]+)"
-_FACT_TYPES = [
-    (r"(?:誕生日|生年月日)(?:は|を教え|[？?])|\b(?:when (?:is|was)|what(?:'s| is))\b[^?\n]{0,65}\b(?:birthday|date of birth)\b",
-     rf"(?:誕生日|生年月日|birthday|born|date of birth)\s*(?:は|が|[:：]|is\b|was\b|on\b)?\s*{_BIRTH_DATE}|"
-     rf"{_BIRTH_DATE}\s*(?:生まれ|が誕生日)", rf"{_BIRTH_DATE}(?:です)?[.。]?"),
-    (r"(?:開館|開店|開場)(?:(?:時刻|時間)は|は何時|するのは何時)|\b(?:when|what time)\b[^?\n]{0,65}\bopen\b",
-     rf"(?:開館|開店|開場)(?:時間|時刻)?\s*(?:は|が|[:：])?\s*(?:午前|午後)?{_OPEN_TIME}|"
-     rf"{_OPEN_TIME}(?:半|\d{{1,2}}分)?\s*(?:に|から)?(?:開館|開店|開場)|"
-     rf"\bopen(?:s|ing hours)?\s*(?:daily\s*)?(?:from|at|[:：])?\s*{_OPEN_TIME}",
-     rf"(?:午前|午後)?{_OPEN_TIME}(?:半|\d{{1,2}}分)?(?:です)?[.。]?"),
-    (r"(?:設計者|デザイナー)(?:は|を教え|[？?])|誰が.{0,40}設計|\bwho (?:designed|was the (?:designer|architect))\b",
-     rf"(?:設計者|デザイナー|設計担当)(?:は|[:：])\s*{_DESIGN_NAME}|{_DESIGN_NAME}が設計|"
-     rf"\b(?:designed by|(?:architect|designer)\s*(?:was|is|:))\s+{_DESIGN_NAME}|"
-     rf"\b(?!who\b){_DESIGN_NAME}\s+designed\b",
-     rf"(?!unknown\b|不明|未定){_DESIGN_NAME}(?:[ \t]+{_DESIGN_NAME}){{0,4}}(?:です)?[.。]?"),
-    (r"(?:通貨(?:は(?:何|ど|[？?]|$)|を教え|で(?:すか|支払いますか)|[？?])|\b(?:what|which) currency\b)",
-     r"(?:円|ドル|ユーロ|ポンド|人民元|フラン|ウォン|ルピー|[$€£¥￥]|\b(?:usd|eur|jpy|gbp|cad|aud|chf|cny|inr|krw|dollars?|euros?|yen|pounds?|rupees?)\b)"),
-    (r"(?:価格|値段|料金|予算|参加費|金額)(?:はいくら|は(?:何円|どのくらい|[？?]|$)|っていくら|を教え|[？?])|"
-     r"\b(?:how much [^?\n]{0,70}\b(?:cost|pay|paid|spend|spent)\b|(?:what(?:'s| is| was)|how large is) [^?\n]{0,70}\b(?:budget|price|fee|cost)\s*[?.!]?\s*$)",
-     r"(?:[$€£¥￥]\s*\d|[\d一二三四五六七八九十百千万億]+(?:[.,]\d+)*\s*(?:万|千|百|億)?\s*(?:円|ドル|ユーロ|ポンド|dollars?\b|euros?\b|yen\b|pounds?\b)|"
-     r"\b(?:USD|EUR|JPY|GBP|CAD|AUD)\s*[\d.,]+|[\d.,]+\s*(?:USD|EUR|JPY|GBP|CAD|AUD)\b|"
-     r"(?:price|cost|fee|budget|価格|料金|予算)\s*(?:is|was|of|は|[:：=])?\s*\d|無料|無償|未定|\b(?:is free|free of charge|no charge|undetermined|not yet set)\b)"),
-    (r"(?:電話番号|連絡先番号)(?:は|を教え|[？?])|\b(?:what(?:'s| is)|which) [^?\n]{0,60}\b(?:phone|telephone|mobile) number\b",
-     r"(?<!\d)(?:(?:\+\d{1,3}[ .-]?)?\(?\d{2,5}\)?[ .‐‑－-]?\d{2,4}[ .‐‑－-]\d{4}|\d{7,15})(?!\d)"),
-    (r"(?:メールアドレス)(?:は|を教え|[？?])|\bwhat(?:'s| is) [^?\n]{0,60}\be-?mail address\b",
-     r"[\w.+-]{1,64}@[\w.-]{1,253}\.\w+"),
-]
-_FACT_TYPES = [(re.compile(question, re.I), re.compile(value, re.I), re.compile(short[0], re.I) if short else None)
-               for question, value, *short in _FACT_TYPES]
-
-
-def _check_fact_evidence(query, results, pairs, omitted):
-    value, short = next(((v, s) for question, v, s in _FACT_TYPES if question.search(query)), (None, None))
-    if value is None:
-        return results, pairs, omitted
-
-    def contains_value(content):
-        # A previous question can mention a hypothetical value.
-        return any(value.search(sentence) for sentence in re.findall(r"[^。！？!?\n]+(?:[。！？!?]|$)", content, re.M)
-                   if not sentence.endswith(("?", "？")))
-
-    supported = {turn for turn, chunks in pairs.items()
-                 if any(contains_value(chunk["content"]) for chunk in chunks)}
-    if short:
-        def question_key(text):
-            return text.strip().rstrip("?？").strip().casefold()
-
-        asked = question_key(query)
-        for turn, chunks in pairs.items():
-            same_question = any(c["content"].startswith("[user] ")
-                                and question_key(c["content"].removeprefix("[user] ")) == asked for c in chunks)
-            if same_question and any(c["content"].startswith("[claude] ")
-                                     and short.fullmatch(c["content"].removeprefix("[claude] ").strip()) for c in chunks):
-                supported.add(turn)
-    supported.update(r["turn_id"] for r in results if r.get("turn_id") and not r.get("weak")
-                     and contains_value(r["content"]))
-    checked = []
-    for row in results:
-        if not row.get("weak") and row.get("turn_id") not in supported and not contains_value(row["content"]):
-            row = {**row, "weak": True}
-        checked.append(row)
-    checked.sort(key=lambda row: bool(row.get("weak")))
-    return (checked, {t: chunks for t, chunks in pairs.items() if t in supported},
-            {t: count for t, count in omitted.items() if t in supported})
-
-
 def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None, query_vec=None,
                   embed_fn=None):
     """Vector + FTS search with the ranking formula and the result shaping of §5.
@@ -855,41 +652,23 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
                 weak_pool[r["rowid"]] = make(r["rowid"], rc if rc is not None else 0.0)
         main = kept
     main = _collapse_identical_content(main)  # 5
-    if _cfg(cfg, "rerank_enabled") and len(main) > 1:  # 5b: the first rerank_candidates rows, then the rest
-        n_rerank = max(2, int(_cfg(cfg, "rerank_candidates")))
-        head = _rerank_by_cross_encoder(main[:n_rerank], query, cfg)
-        if head != main[:n_rerank]:
-            main = head + main[n_rerank:]
-            if _cfg(cfg, "version_order_enabled"):   # the rerank moved rows: versions newest-first again
-                try:
-                    main = _order_versions_newest_first(conn, main, cfg)
-                except Exception as e:  # noqa: BLE001
-                    print(f"Warning: version ordering skipped ({type(e).__name__}: {e})", file=sys.stderr)
     main = _cap_per_turn(main, limit)  # 6
 
     target = min(int(_cfg(cfg, "min_results")), limit)  # 7
     weak_rows = []
-    # 6b: a fact question that no row answers (by the rerank model) gets no Top matches; its first rows
-    # become weak matches instead (the records are kept)
-    no_evidence = bool(main) and _no_evidence(main, query, cfg)
-    if no_evidence:
-        demoted, main = main[:max(0, target)], []
-        for w in demoted:
-            w["_weak"] = True
-        weak_rows.extend(demoted)
-    if target > 0 and len(main) + len(weak_rows) < target:
-        in_main = {r["rowid"] for r in main + weak_rows}
+    if len(main) < target:
+        in_main = {r["rowid"] for r in main}
         pool = [w for rid, w in weak_pool.items() if rid not in in_main
                 and w["filter_score"] >= WEAK_MIN_FILTER_SCORE]
         # related-term bonus (weak_related_bonus, 0 = off): words that distinct leading results
         # share lift the weak candidates of the same story (a fact told over several exchanges)
         weight = float(_cfg(cfg, "weak_related_bonus") or 0)
-        bonus = _related_evidence_bonus(query, main + weak_rows, pool, weight, True) if weight > 0 else {}
+        bonus = _related_evidence_bonus(query, main, pool, weight, True) if weight > 0 else {}
         pool.sort(key=lambda w: (w["filter_score"] + bonus.get(w["rowid"], 0.0), w.get("timestamp") or "",
                                  w.get("id") or ""), reverse=True)
-        contents = {r["content"] for r in main + weak_rows}
+        contents = {r["content"] for r in main}
         counts = {}
-        for r in main + weak_rows:
+        for r in main:
             if r.get("turn_id") is not None:
                 counts[r["turn_id"]] = counts.get(r["turn_id"], 0) + 1
         for w in pool:
@@ -903,19 +682,13 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
             contents.add(w["content"])
             if t is not None:
                 counts[t] = counts.get(t, 0) + 1
-            w["_weak"] = True
             weak_rows.append(w)
 
     results = [_public_row(r) for r in main] + [_public_row(r, weak=True) for r in weak_rows]
     pairs, omitted, incomplete = _build_pairs(conn, results, cfg)  # 8
-    if main and _cfg(cfg, "evidence_gate_enabled") and _cfg(cfg, "rerank_enabled"):
-        results, pairs, omitted = _check_fact_evidence(query, results, pairs, omitted)
-        no_evidence = all(row.get("weak") for row in results)
     out = {"results": results, "pairs": pairs, "pairs_omitted": omitted}
     if incomplete:
         out["pairs_incomplete"] = True
-    if no_evidence:
-        out["no_evidence"] = True
     return out
 
 
