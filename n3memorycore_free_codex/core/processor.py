@@ -549,6 +549,52 @@ def _related_evidence_bonus(query, top_matches, pool, weight, stopwords=False):
             for rid, matched in candidates.items() if matched}
 
 
+# Only check direct requests for a value whose form is reasonably predictable.
+# Topic searches such as "電話番号の変更手順" should still find procedural records.
+_FACT_REQUESTS = [
+    (r"(?:いくら|何円)(?:ですか|でしたか|だった|かかりますか)?[？?]?$|(?:予算|価格|料金|参加費|費用)(?:は[？?]?$|を教えて)|"
+     r"\b(?:what(?:'s| is| was)|how (?:much|large))\b[^?\n]{0,90}\b(?:budget|price|fee|cost)\b",
+     r"[$€£¥￥]\s*\d|[\d一二三四五六七八九十百千万億][\d一二三四五六七八九十百千万億.,]{0,32}\s*(?:円|ドル|ユーロ|ポンド|dollars?\b|euros?\b|yen\b)|"
+     r"\b(?:USD|EUR|JPY|GBP)\s*\d|\d\s*(?:USD|EUR|JPY|GBP)\b|無料|無償|\b(?:no charge|free of charge)\b|"
+     r"(?:予算|価格|料金|参加費|費用)(?:は|が)?未定|\b(?:budget|price|fee|cost) (?:is |was )?(?:undecided|not yet set)\b"),
+    (r"(?:電話番号|連絡先番号)(?:は[？?]?$|を教えて)|\b(?:what(?:'s| is)|which)\b[^?\n]{0,80}\b(?:phone|telephone) number\b",
+     r"(?<!\d)\+?(?:\d[ ().‐‑－-]{0,3}){6,14}\d(?!\d)|電話番号(?:は|が)?(?:非公開|未登録|ありません)"),
+    (r"メールアドレス(?:は[？?]?$|を教えて)|\b(?:what(?:'s| is)|which)\b[^?\n]{0,80}\be-?mail address\b",
+     r"[\w.+-]{1,64}@[\w.-]{1,253}\.\w+"),
+    (r"(?:開館|開店|開場|閉館|閉店|閉場|開始|終了|チェックイン)(?:時刻|時間)(?:は[？?]?$|を教えて)|"
+     r"\bwhat time\b[^?\n]{0,80}\b(?:open|close|start|end)\b",
+     r"\d{1,2}\s*[:：]\s*\d{2}|[\d一二三四五六七八九十]+\s*時(?!間)|"
+     r"\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)\b|正午|深夜零時|\b(?:noon|midnight)\b|24時間"),
+    (r"(?:誕生日|生年月日)(?:は[？?]?$|を教えて)|\bwhen\b[^?\n]{0,80}\b(?:birthday|born)\b",
+     r"\d{1,2}月\d{1,2}日|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b"),
+    (r"何人(?:ですか|いますか|まで|[？?]|$)|\bhow many\s+(?:people|staff|employees|members)\b",
+     r"[\d一二三四五六七八九十百千万]+\s*[人名]|(?:ひとり|ふたり|無人)|\b\d+\s+(?:people|staff|employees|members)\b"),
+]
+_FACT_REQUESTS = [(re.compile(q, re.I), re.compile(v, re.I)) for q, v in _FACT_REQUESTS]
+
+
+def _check_visible_values(query, results, pairs, omitted):
+    value = next((v for q, v in _FACT_REQUESTS if q.search(query)), None)
+    if value is None:
+        return results, pairs, omitted
+
+    def has_value(row):
+        # Strip role/chunk labels and skip questions, including hypothetical amounts.
+        text = fts_index_text(row["content"])
+        sentences = re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n", text)
+        return any(value.search(s) for s in sentences if not s.rstrip().endswith(("?", "？")))
+
+    strong = [r for r in results if not r["weak"]]
+    supported = {t for t, chunks in pairs.items() if any(has_value(row) for row in chunks)}
+    supported_ids = {r["id"] for r in strong if has_value(r)}
+    supported.update(r["turn_id"] for r in strong if r["id"] in supported_ids and r["turn_id"])
+    ranked = [dict(r, weak=True) if not r["weak"] and r["id"] not in supported_ids
+              and r["turn_id"] not in supported else r for r in results]
+    ranked.sort(key=lambda r: r["weak"])
+    return ranked, {t: rows for t, rows in pairs.items() if t in supported}, {
+        t: n for t, n in omitted.items() if t in supported}
+
+
 def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None, query_vec=None,
                   embed_fn=None):
     """Vector + FTS search with the ranking formula and the result shaping of §5.
@@ -686,6 +732,7 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
 
     results = [_public_row(r) for r in main] + [_public_row(r, weak=True) for r in weak_rows]
     pairs, omitted, incomplete = _build_pairs(conn, results, cfg)  # 8
+    results, pairs, omitted = _check_visible_values(query, results, pairs, omitted)
     out = {"results": results, "pairs": pairs, "pairs_omitted": omitted}
     if incomplete:
         out["pairs_incomplete"] = True

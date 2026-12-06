@@ -201,3 +201,17 @@ class TestSerialization:
         v = [0.5, -0.25, 1.0, 0.0]
         assert deserialize_vector(serialize_vector(v)) == v
         assert len(serialize_vector(v)) == 16
+
+
+@pytest.mark.parametrize(("stored", "expected"), [
+    (["[claude 2/3] b", "[user] question", "[claude 3/3] c", "[claude 1/3] a"],
+     ["[user] question", "[claude 1/3] a", "[claude 2/3] b", "[claude 3/3] c"]),
+    (["[user 10/12] j", "[user 2/12] b"], ["[user 2/12] b", "[user 10/12] j"]),
+    (["[user 2/2] b", "[user] extra", "[user 1/2] a"],
+     ["[user 2/2] b", "[user] extra", "[user 1/2] a"]),
+])
+def test_turn_chunk_order_after_retry(conn, stored, expected):
+    for content in stored:
+        add(conn, content, turn_id="retried")
+    rows = database.get_memories_by_turn_id(conn, "retried")
+    assert [row["content"] for row in rows] == expected

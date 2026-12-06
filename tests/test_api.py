@@ -78,11 +78,11 @@ class TestSearch:
         assert 0 < row["score"] <= 1
 
 
-@pytest.mark.parametrize(("query", "content"), [
-    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。"),
-    ("Who designed the annex?", "Mira photographed the annex."),
+@pytest.mark.parametrize(("query", "content", "weak"), [
+    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。", True),
+    ("Who designed the annex?", "Mira photographed the annex.", False),
 ])
-def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content):
+def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content, weak):
     config_file = isolate["data"] / "config.json"
     legacy = {
         "server_port": TEST_PORT,
@@ -100,7 +100,7 @@ def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, quer
     assert response.status_code == 200
     result = response.json()
     assert result["results"][0]["content"] == content
-    assert result["results"][0]["weak"] is False
+    assert result["results"][0]["weak"] is weak
     assert "no_evidence" not in result
     assert all(json.loads(config_file.read_text(encoding="utf-8"))[key] == value
                for key, value in legacy.items())
@@ -171,3 +171,36 @@ class TestImport:
 
     def test_import_detail_is_pro(self, client):
         assert client.post("/import").json() == {"detail": "Pro feature"}
+
+
+def test_value_check_only_uses_visible_evidence_from_the_same_turn():
+    def hit(turn, content, weak=False):
+        return {"id": content, "turn_id": turn, "content": content, "weak": weak}
+
+    rows = [hit("wrong", "[user] Is the fee $35?"), hit("right", "[user] Tell me the fee."),
+            hit(None, "Changed the fee schedule."), hit(None, "The fee is $40."),
+            hit("weak", "The fee is $20.", weak=True)]
+    pairs = {"wrong": [rows[0], {"content": "Please check with reception."}],
+             "right": [rows[1], {"content": "It costs $45."}]}
+    ranked, kept, omitted = processor._check_visible_values(
+        "What is the fee?", rows, pairs, {"wrong": 2, "right": 1})
+    assert [r["id"] for r in ranked] == [rows[i]["id"] for i in (1, 3, 0, 2, 4)]
+    assert [r["weak"] for r in ranked] == [False, False, True, True, True]
+    assert list(kept) == ["right"] and omitted == {"right": 1}
+    assert rows[0]["weak"] is False
+
+
+@pytest.mark.parametrize(("query", "content", "weak"), [
+    ("窓口の電話番号は？", "窓口は3階です。", True),
+    ("窓口の電話番号は？", "窓口は 03-1234-5678 です。", False),
+    ("受付のメールアドレスは？", "窓口は desk@example.org です。", False),
+    ("会場の参加費はいくら？", "参加費は無料です。", False),
+    ("What time does the office open?", "The office opens at noon.", False),
+    ("資料館の開館時刻は？", "見学には2時間かかります。", True),
+    ("係員は何人いますか？", "受付に3人います。", False),
+    ("電話番号の変更手順を教えて", "窓口で申請する。", False),
+])
+def test_value_check_keeps_related_rows_but_distinguishes_evidence(query, content, weak):
+    row = {"id": "m", "turn_id": None, "content": content, "weak": False}
+    ranked, _, _ = processor._check_visible_values(query, [row], {}, {})
+    assert ranked[0]["weak"] is weak

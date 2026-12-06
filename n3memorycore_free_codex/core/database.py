@@ -448,18 +448,34 @@ def search_fts_bigram(conn, query, limit=60, since=None, until=None) -> list:
                              until)
 
 
+def _order_numbered_chunks(rows, role):
+    """A retried chunk can have a later rowid than the chunks following it."""
+    positions = {}
+    total = None
+    for row in rows:
+        match = re.match(r"\[(user|claude) ([1-9][0-9]{0,9})/([1-9][0-9]{0,9})\] ", row["content"])
+        if not match or match[1] != role:
+            return rows
+        position, count = int(match[2]), int(match[3])
+        if (total is not None and count != total) or position > count or position in positions:
+            return rows
+        total = count
+        positions[position] = row
+    return [positions[position] for position in sorted(positions)]
+
+
 def get_memories_by_turn_id(conn, turn_id) -> list:
-    """All rows of one turn: [user] rows first, then [claude] rows, each in rowid order."""
+    """Restore a turn in speaker and chunk order, preserving ambiguous legacy groups."""
     rows = conn.execute(f"SELECT {_ROW_COLS} FROM memories m WHERE m.turn_id = ? ORDER BY m.rowid",
                         (turn_id,)).fetchall()
-    out = [_row_dict(r) for r in rows]
-
-    def role(d):
-        c = d["content"]
-        if c.startswith("[user"):
-            return 0
-        if c.startswith("[claude"):
-            return 1
-        return 2
-    out.sort(key=lambda d: (role(d), d["rowid"]))
-    return out
+    user, reply, other = [], [], []
+    for record in rows:
+        row = _row_dict(record)
+        content = row["content"]
+        if content.startswith("[user"):
+            user.append(row)
+        elif content.startswith("[claude"):
+            reply.append(row)
+        else:
+            other.append(row)
+    return _order_numbered_chunks(user, "user") + _order_numbered_chunks(reply, "claude") + other
