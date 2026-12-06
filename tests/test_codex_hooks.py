@@ -81,6 +81,7 @@ def test_register_replaces_owned_exe_handlers_and_preserves_other_products(monke
         "Stop": [{"hooks": [old_stop]}],
     }}), encoding="utf-8")
     monkeypatch.setattr(sys, "executable", r"C:\My Tools\O'Brien\python.exe")
+    monkeypatch.setattr(codex_install.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
     assert codex_install.register_hooks() == (target, True)
     hooks = json.loads(target.read_text(encoding="utf-8"))["hooks"]
     for event, flag in codex_install.EVENT_FLAGS.items():
@@ -95,6 +96,86 @@ def test_windows_hook_with_spaces():
     exe = r"C:\A B\it's\python.exe"
     cmd = codex_install.handler_command("--prompt", exe, windows=True)
     assert "& 'C:\\A B\\it''s\\python.exe' -I -m" in base64.b64decode(cmd.split()[-1]).decode("utf-16le")
+
+
+def test_init_keeps_registry_when_isolated_import_fails(monkeypatch, capsys):
+    registry = codex_install.hooks_path()
+    original = b'{"hooks": {}}'
+    registry.write_bytes(original)
+
+    def run(argv, **kwargs):
+        assert argv == [sys.executable, "-I", "-c", f"import {codex_install.MODULE}"]
+        assert kwargs["timeout"] == 60
+        assert kwargs["stdin"] == kwargs["stdout"] == subprocess.DEVNULL
+        return subprocess.CompletedProcess(argv, 1)
+
+    monkeypatch.setattr(codex_install.subprocess, "run", run)
+    assert nm.main(["--init"]) == 1
+    assert registry.read_bytes() == original
+    assert "virtual environment" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("reply", ["Off the record, I would pick option B.", "Don't save this."])
+def test_stop_keeps_refusal_wording_in_assistant_reply(reply, monkeypatch):
+    monkeypatch.setattr(nm, "ensure_server", lambda cfg: False)
+    assert emit("Stop", reply) == 0
+    assert len(Path(nm.AUDIT_LOG).read_text(encoding="utf-8").splitlines()) == 1
+    with closing(database.get_connection(nm.DB_PATH)) as conn:
+        assert [r["content"] for r in database.get_memories_by_turn_id(conn, "t")] == [f"[claude] {reply}"]
+
+
+def test_english_user_refusal_still_excludes_both_hooks():
+    assert emit("UserPromptSubmit", "Don't save this.") == 0
+    assert emit("Stop", "A normal reply.") == 0
+    assert not Path(nm.AUDIT_LOG).exists() and not Path(nm.DB_PATH).exists()
+
+
+@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize("invalid_response", [False, True])
+def test_stop_contacts_failing_save_server_once(monkeypatch, paths, connected, invalid_response):
+    cfg = nm._load_config()
+    if connected:
+        cfg.update(connect_server_root=str(paths["tmp"]), connect_server_port=18525)
+        monkeypatch.setattr(nm, "_load_config", lambda: cfg)
+        monkeypatch.setattr(nm, "_health", lambda port: {"root": str(paths["tmp"])})
+    monkeypatch.setattr(nm, "ensure_server", lambda cfg: True)
+    calls = []
+
+    def post(endpoint, body, port=None):
+        calls.append(endpoint)
+        if invalid_response:
+            return {"status": "ok", "count": True}
+        raise TimeoutError
+
+    monkeypatch.setattr(nm, "_post", post)
+    assert emit("Stop", "これは長い返答です。" * 400) == int(connected)
+    assert calls == ["/buffer"]
+    if connected:
+        assert not Path(nm.DB_PATH).exists()
+    else:
+        with closing(database.get_connection(nm.DB_PATH)) as conn:
+            assert len(database.get_memories_by_turn_id(conn, "t")) == 11
+
+
+def test_excluded_stop_prunes_old_markers_once_daily():
+    exclusion.mark("s", "t")
+    current = Path(exclusion.marker_path("s", "t"))
+    old = Path(exclusion.marker_path("s", "expired"))
+
+    def make_expired():
+        old.touch()
+        past = time.time() - 31 * 86400
+        os.utime(old, (past, past))
+
+    make_expired()
+    assert emit("Stop", "Excluded reply.") == 0
+    assert current.exists() and not old.exists()
+    make_expired()
+    assert emit("Stop", "Excluded retry.") == 0
+    assert current.exists() and old.exists()
+    assert not Path(nm.AUDIT_LOG).exists()
+    assert nm.cmd_stop() == 0
+    assert current.exists() and not old.exists()
 
 
 def test_chunked_exchange_and_audit_retry(monkeypatch, paths, capsys):
@@ -280,6 +361,11 @@ def test_exclusion(text, extra, paths, monkeypatch, capsys):
 ])
 def test_credential_pattern_boundaries(text, expected):
     assert exclusion.has_secrets(text) is expected
+
+
+def test_sk_token_requires_a_digit():
+    assert not exclusion.has_secrets("We use sk-learn-compatible-wrappers here.")
+    assert exclusion.has_secrets("sk-syntheticfixtureabcdef1234")
 
 
 @pytest.mark.parametrize("text,expected", [

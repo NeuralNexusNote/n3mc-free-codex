@@ -230,3 +230,22 @@ def test_requested_fact_requires_subject_and_attribute_in_visible_statement(quer
     ]
     ranked, _, _ = processor._check_visible_values(query, rows, {}, {})
     assert [(row["id"], row["weak"]) for row in ranked] == [("answer", False), ("unrelated", True)]
+
+
+@pytest.mark.parametrize(("query", "answer"), [
+    ("What is the cost of switching to WAL mode?", "The cost is mostly write latency in WAL mode."),
+    ("このプロジェクトのリポジトリの名前は？", "このプロジェクトのリポジトリ名は n3mc-free-codex です。"),
+    ("How many members does this struct have?", "The members are declared in the generated struct."),
+    ("What time does the nightly build start failing?", "The nightly build starts failing after packaging."),
+    ("What's the price we pay in latency for synchronous=FULL?", "The price in latency is higher under load."),
+    ("What is the budget for this project?", "The budget is subject to board approval."),
+    ("使用例もお願いします。\n窓口の電話番号は？", "窓口は3階です。"),
+    ("補足" * 80 + "。窓口の電話番号は？", "窓口は3階です。"),
+])
+def test_topic_statement_stays_strong_and_keeps_its_exchange(conn, query, answer):
+    from tests.conftest import add, basis
+
+    add(conn, f"[claude] {answer}", vec=basis(0), turn_id="topic")
+    result = processor.hybrid_search(conn, query, query_vec=basis(0))
+    assert [(r["turn_id"], r["weak"]) for r in result["results"]] == [("topic", False)]
+    assert list(result["pairs"]) == ["topic"]

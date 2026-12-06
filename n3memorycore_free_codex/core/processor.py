@@ -25,6 +25,9 @@ from .database import (
     get_memories_by_turn_id, # used by Q-A pairing
     get_vector,
     bigram_terms,
+    bigram_text,
+    fts_terms,
+    strip_fts_punctuation,
     fts_index_text,
 )
 
@@ -287,10 +290,12 @@ def add_chunk_prefixes(chunks, role) -> list:
 
 _DEFAULTS = {
     "half_life_days": 90, "bm25_min_threshold": 0.1, "search_result_limit": 20, "min_score": 0.2,
-    "vector_min_cos": 0.85, "relative_min_score_ratio": 0.6, "min_results": 3, "pair_top_n": 3,
+    "vector_min_cos": 0.82, "relative_min_score_ratio": 0.6, "min_results": 3, "pair_top_n": 3,
     "pair_max_chars": 3000, "version_order_enabled": True, "version_sim_threshold": 0.98,
     "version_min_chars": 100, "reply_sim_rerank_enabled": False, "reply_sim_alpha": 0.3,
     "reply_sim_floor": 0.80, "reply_sim_span": 0.15, "weak_related_bonus": 0.025,
+    "fts_stopwords": True, "kw_only_min_terms": 3, "top_matches_max": 5,
+    "cross_lang_min_cos": 0.80, "semantic_rescue_min_cos": 0.80, "semantic_rescue_margin": 0.02,
     "pair_dedupe_enabled": True,
 }
 
@@ -310,6 +315,37 @@ def _cos(a, b):
     if na == 0 or nb == 0:
         return 0.0
     return _dot(a, b) / (na * nb)
+
+
+def _query_term_count(terms):
+    """How many distinct question terms there are (trigram and bigram terms, case ignored)."""
+    tri, bi = terms
+    return len({t.lower() for t in tri} | {t.lower() for t in bi})
+
+
+def _matched_terms(content, terms):
+    """How many distinct question terms (trigram terms, bigram terms) occur in the record. The words
+    N3MC writes (the role prefix, `[code omitted]`) are left out, as in the FTS index."""
+    tri, bi = terms
+    text = fts_index_text(content)
+    low = strip_fts_punctuation(text).lower()
+    toks = set(bigram_text(text).lower().split())
+    hit = {t.lower() for t in tri if t.lower() in low}
+    hit |= {t.lower() for t in bi if t.lower() in toks}
+    return len(hit)
+
+
+_CJK_LETTER_RE = re.compile(r'[぀-ヿ㐀-鿿가-힯]')
+_ROLE_PREFIX_RE = re.compile(r'^\[(?:user|claude)(?: \d+/\d+)?\] ')
+
+
+def _is_cjk_text(text):
+    """True when CJK characters are a fifth or more of the letters (role prefix left out)."""
+    body = _ROLE_PREFIX_RE.sub('', text or '')
+    letters = [ch for ch in body if ch.isalpha()]
+    if not letters:
+        return False
+    return sum(1 for ch in letters if _CJK_LETTER_RE.match(ch)) * 5 >= len(letters)
 
 
 def _order_key(r):
@@ -587,11 +623,29 @@ _UNCONFIRMED = re.compile(
     r"\b(?:unknown|unconfirmed|undecided|maybe|might|hypothetically|not|never)\b", re.I)
 _EVIDENCE_SENTENCE = re.compile(r"(?<=[。！？!?])|(?<=\.)\s+|\n")
 _EVIDENCE_CLAUSE = re.compile(r"[,、，;；]")
+_ASSERTION = re.compile(
+    r"です|でした|ます|ました|である|^(?!tell\b|explain\b|check\b|please\b).*"
+    r"\b(?:is|are|was|were|has|have|costs|starts|ends|opens|closes|fails)\b", re.I)
+_FACT_TOPICS = tuple(re.compile(term, re.I) for term in (
+    r"予算|価格|料金|参加費|費用|\b(?:cost|price|fee|budget)s?\b",
+    r"電話番号|連絡先番号|\b(?:phone|telephone) number\b",
+    r"メールアドレス|\be-?mail address\b",
+    r"開館|開店|開場|閉館|閉店|閉場|開始|終了|チェックイン|\b(?:open|close|start|end)(?:s|ed)?\b",
+    r"誕生日|生年月日|\b(?:birthday|born)\b",
+    r"\b(?:people|staff|employees|members)\b",
+))
+
+
+def _short_question(query):
+    query = query.strip()
+    return len(query) <= 160 and len(query.splitlines()) == 1
 
 
 def _scoped_fact(query):
     """Return a statement pattern and any additional subject terms for a direct question."""
     query = query.strip()
+    if not _short_question(query):
+        return None
     if match := _JA_NAME_REQUEST.fullmatch(query):
         subject, role = (re.escape(match[key]) for key in ("subject", "role"))
         name = r"[\u3400-\u9fff々ァ-ヺー]{2,12}(?:[ \u3000・][\u3400-\u9fff々ァ-ヺー]{1,12})?"
@@ -618,16 +672,21 @@ def _scoped_fact(query):
 def _has_scoped_fact(row, scoped):
     value, terms = scoped
     return any(value.search(clause) and all(term.search(clause) for term in terms)
-               for s in _EVIDENCE_SENTENCE.split(fts_index_text(row["content"]))
-               if not s.rstrip().endswith(("?", "？")) and not _UNCONFIRMED.search(s)
-               for clause in _EVIDENCE_CLAUSE.split(s))
+               for clause in _affirmative_clauses(row))
+
+
+def _affirmative_clauses(row):
+    for sentence in _EVIDENCE_SENTENCE.split(fts_index_text(row["content"])):
+        if not sentence.rstrip().endswith(("?", "？")) and not _UNCONFIRMED.search(sentence):
+            yield from (clause.strip() for clause in _EVIDENCE_CLAUSE.split(sentence))
 
 
 # Only check direct requests for a value whose form is reasonably predictable.
 # Topic searches such as "電話番号の変更手順" should still find procedural records.
 _FACT_REQUESTS = [
     (r"(?:いくら|何円)(?:ですか|でしたか|だった|かかりますか)?[？?]?$|(?:予算|価格|料金|参加費|費用)(?:は[？?]?$|を教えて)|"
-     r"\b(?:what(?:'s| is| was)|how (?:much|large))\b[^?\n]{0,90}\b(?:budget|price|fee|cost)\b",
+     r"\bhow much\b[^?\n]{0,90}\b(?:budget|price|fee|cost)\b|"
+     r"\bwhat(?:'s| is| was) the (?:price|fee|budget)\b",
      r"[$€£¥￥]\s*\d|[\d一二三四五六七八九十百千万億][\d一二三四五六七八九十百千万億.,]{0,32}\s*(?:円|ドル|ユーロ|ポンド|dollars?\b|euros?\b|yen\b)|"
      r"\b(?:USD|EUR|JPY|GBP)\s*\d|\d\s*(?:USD|EUR|JPY|GBP)\b|無料|無償|\b(?:no charge|free of charge)\b|"
      r"(?:予算|価格|料金|参加費|費用)(?:は|が)?未定|\b(?:budget|price|fee|cost) (?:is |was )?(?:undecided|not yet set)\b"),
@@ -647,18 +706,30 @@ _FACT_REQUESTS = [(re.compile(q, re.I), re.compile(v, re.I)) for q, v in _FACT_R
 
 
 def _check_visible_values(query, results, pairs, omitted):
+    if not _short_question(query):
+        return results, pairs, omitted
+    query = query.strip()
     scoped = _scoped_fact(query)
-    value = next((v for q, v in _FACT_REQUESTS if q.search(query)), None)
+    value, topic = next(((v, term) for (q, v), term in zip(_FACT_REQUESTS, _FACT_TOPICS)
+                         if q.search(query)), (None, None))
     if scoped is None and value is None:
         return results, pairs, omitted
 
+    # A named attribute can use an identifier or other spelling outside the value pattern.
+    name_request = _JA_NAME_REQUEST.fullmatch(query)
+    name_topic = (re.compile(rf"{re.escape(name_request['subject'])}[^。！？]{{0,24}}"
+                             rf"{re.escape(name_request['role'])}(?:の)?(?:氏名|名前|名)(?:は|が|：)")
+                  if name_request else None)
+
     def has_value(row):
         if scoped is not None:
-            return _has_scoped_fact(row, scoped)
+            return _has_scoped_fact(row, scoped) or (name_topic is not None and any(
+                name_topic.search(clause) and _ASSERTION.search(clause) for clause in _affirmative_clauses(row)))
         # Strip role/chunk labels and skip questions, including hypothetical amounts.
         text = fts_index_text(row["content"])
         sentences = _EVIDENCE_SENTENCE.split(text)
-        return any(value.search(s) for s in sentences if not s.rstrip().endswith(("?", "？")))
+        return (any(value.search(s) for s in sentences if not s.rstrip().endswith(("?", "？")))
+                or any(topic.search(clause) and _ASSERTION.search(clause) for clause in _affirmative_clauses(row)))
 
     strong = [r for r in results if not r["weak"]]
     supported = {t for t, chunks in pairs.items() if any(has_value(row) for row in chunks)}
@@ -696,14 +767,15 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         except Exception as e:  # noqa: BLE001
             print(f"Warning: vector search failed ({type(e).__name__}: {e})", file=sys.stderr)
             failed_sources.append("vector")
+    stopwords = _cfg(cfg, "fts_stopwords")
     try:
-        tri_rows = search_fts(conn, query, k, since, until)
+        tri_rows = search_fts(conn, query, k, since, until, stopwords=stopwords)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         tri_rows = []
         failed_sources.append("trigram")
     try:
-        bi_rows = search_fts_bigram(conn, query, k, since, until)
+        bi_rows = search_fts_bigram(conn, query, k, since, until, stopwords=stopwords)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: bigram keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         bi_rows = []
@@ -745,13 +817,55 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         d.update(score=score, filter_score=fscore, cos_sim=cos_value, keyword_relevance=kr)
         return d
 
+    # cross_lang_min_cos (not in the specification; 0 = off): the best vector hit written in the
+    # other script (CJK or not) counts as a vector match from this cosine on. e5 gives a question and
+    # a record in different languages a lower cosine than a same-language pair, so vector_min_cos
+    # alone never lets them through.
+    cross_floor = float(_cfg(cfg, "cross_lang_min_cos") or 0)
+    cross_best = None
+    if cross_floor and real_cos:
+        q_cjk = _is_cjk_text(query)
+        other = [(c, rid) for rid, c in real_cos.items()
+                 if c < vmin and _is_cjk_text(rows_by_rowid[rid]["content"]) != q_cjk]
+        if other:
+            c_top, rid_top = max(other)
+            if c_top >= cross_floor:
+                cross_best = rid_top
+    # semantic rescue (not in the specification; semantic_rescue_min_cos 0 = off): the closest exchange
+    # counts as a vector match below vector_min_cos when its cosine is at least semantic_rescue_min_cos
+    # and beats every other exchange by semantic_rescue_margin. A question with an answer usually has
+    # one exchange clearly ahead; for a question without one, the nearest records lie close together.
+    rescue_floor = float(_cfg(cfg, "semantic_rescue_min_cos") or 0)
+    rescued = None
+    if rescue_floor and real_cos:
+        best = {}
+        for rid, c in real_cos.items():
+            key = rows_by_rowid[rid].get("turn_id") or ("row", rid)
+            if key not in best or c > best[key][0]:
+                best[key] = (c, rid)
+        ranked = sorted(best.values(), reverse=True)
+        top_c, top_rid = ranked[0]
+        second = ranked[1][0] if len(ranked) > 1 else 0.0
+        if vmin > top_c >= rescue_floor and top_c - second >= float(_cfg(cfg, "semantic_rescue_margin")):
+            rescued = top_rid
+    # kw_only_min_terms (not in the specification; 0 or 1 = off): a row found only by the keywords
+    # goes to Top matches only when it holds that many distinct question terms; otherwise it can
+    # still be a weak match.
+    min_terms = int(_cfg(cfg, "kw_only_min_terms") or 0)
+    q_terms = (fts_terms(query, stopwords), bigram_terms(query, stopwords)) if min_terms > 1 else None
+    if q_terms:
+        min_terms = min(min_terms, _query_term_count(q_terms))
+
     main, weak_pool = [], {}
     for rowid in rows_by_rowid:
         rc = real_cos.get(rowid)
         in_fts = rowid in kw
-        if rc is not None and rc >= vmin:
+        if rc is not None and (rc >= vmin or rowid == cross_best or rowid == rescued):
             cand = make(rowid, rc)
         elif in_fts:
+            if q_terms and _matched_terms(rows_by_rowid[rowid]["content"], q_terms) < min_terms:
+                weak_pool[rowid] = make(rowid, rc or 0.0)
+                continue
             cand = make(rowid, 0.0)  # an FTS-only hit
         else:
             weak_pool[rowid] = make(rowid, rc or 0.0)  # step 1: below vector_min_cos
@@ -790,7 +904,8 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         main.extend(sorted(promoted, key=_order_key, reverse=True))
         main.sort(key=lambda r: _has_scoped_fact(r, scoped), reverse=True)
     main = _collapse_identical_content(main)  # 5
-    main = _cap_per_turn(main, limit)  # 6
+    strong_cap = min(limit, int(_cfg(cfg, "top_matches_max") or 0) or limit)
+    main = _cap_per_turn(main, strong_cap)  # 6
 
     target = min(int(_cfg(cfg, "min_results")), limit)  # 7
     weak_rows = []
@@ -801,7 +916,7 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
         # related-term bonus (weak_related_bonus, 0 = off): words that distinct leading results
         # share lift the weak candidates of the same story (a fact told over several exchanges)
         weight = float(_cfg(cfg, "weak_related_bonus") or 0)
-        bonus = _related_evidence_bonus(query, main, pool, weight, True) if weight > 0 else {}
+        bonus = _related_evidence_bonus(query, main, pool, weight, stopwords) if weight > 0 else {}
         pool.sort(key=lambda w: (w["filter_score"] + bonus.get(w["rowid"], 0.0), w.get("timestamp") or "",
                                  w.get("id") or ""), reverse=True)
         contents = {r["content"] for r in main}

@@ -93,7 +93,9 @@ DEFAULT_CONFIG = {
     "search_result_limit": 20,
     "min_score": 0.2,
     "search_query_max_chars": 2000,
-    "vector_min_cos": 0.85,
+    "vector_min_cos": 0.82,
+    "fts_stopwords": True, "kw_only_min_terms": 3, "top_matches_max": 5,
+    "cross_lang_min_cos": 0.80, "semantic_rescue_min_cos": 0.80, "semantic_rescue_margin": 0.02,
     "relative_min_score_ratio": 0.6,
     "min_results": 3,
     "pair_top_n": 3,
@@ -110,6 +112,16 @@ DEFAULT_CONFIG = {
     "pair_dedupe_enabled": True,
 }
 
+# Settings used to exercise the ranking rules from the generation guide.
+SPEC_SEARCH_SETTINGS = {
+    "vector_min_cos": 0.85,
+    "fts_stopwords": False,
+    "kw_only_min_terms": 0,
+    "top_matches_max": 0,
+    "cross_lang_min_cos": 0,
+    "semantic_rescue_min_cos": 0,
+}
+
 # key -> (kind, low, low_inclusive, high)   kind: "int" (JSON integer only) or "num" (int or float)
 _CONFIG_RANGES = {
     "server_port": ("int", 1, True, 65535),
@@ -123,6 +135,11 @@ _CONFIG_RANGES = {
     "bm25_min_threshold": ("num", 0, True, None),
     "min_score": ("num", 0, True, 1),
     "vector_min_cos": ("num", 0, True, 1),
+    "kw_only_min_terms": ("int", 0, True, None),
+    "top_matches_max": ("int", 0, True, None),
+    "cross_lang_min_cos": ("num", 0, True, 1),
+    "semantic_rescue_min_cos": ("num", 0, True, 1),
+    "semantic_rescue_margin": ("num", 0, True, 1),
     "relative_min_score_ratio": ("num", 0, True, 1),
     "version_sim_threshold": ("num", 0, True, 1),
     "reply_sim_alpha": ("num", 0, True, 1),
@@ -144,6 +161,7 @@ SERVER_LOG_MAX = 1024 * 1024
 AUDIT_ROTATE_BYTES = 50 * 1024 * 1024
 AUDIT_RAW_MAX = 4096
 TURN_FILE_MAX_AGE = 30 * 86400
+TURN_FILE_PRUNE_INTERVAL = 86400
 NOTICE_INTERVAL = 86400
 REPAIR_BATCH = 200
 HOOK_REPAIR_MAX = 20
@@ -1892,7 +1910,7 @@ def _target_post(target, path, body):
 
 
 def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn_id=None,
-                 *, target=None, project=None):
+                 *, target=None, project=None, fallback=True):
     body = {"content": content, "agent_name": agent_name, "session_id": session_id, "turn_id": turn_id}
     if target:
         body["local_id"] = cfg["local_id"]
@@ -1910,6 +1928,8 @@ def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn
             pass
     if target:
         _err("N3MC: could not save to the verified connected memory server")
+        return "error", None
+    if not fallback:
         return "error", None
     status = _buffer_direct(content, cfg, agent_name=agent_name, session_id=session_id, turn_id=turn_id)
     return status, "exact_duplicate" if status == "skipped" else None
@@ -2045,26 +2065,50 @@ def _prune_audit_receipts(cutoff):
                 pass
 
 
+def _prune_exclusion_markers(cutoff):
+    for marker in pathlib.Path(MEMORY_DIR).glob("skip_*"):
+        if not re.fullmatch(r"skip_[0-9a-f]{64}", marker.name) or marker.is_symlink():
+            continue
+        try:
+            if marker.is_file() and marker.stat().st_mtime < cutoff:
+                marker.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+
+
+def _prune_turn_files(*, force=False):
+    """Prune turn metadata while holding the audit lock."""
+    stamp = pathlib.Path(MEMORY_DIR) / "turn_files_pruned"
+    now = time.time()
+    if not force:
+        try:
+            if 0 <= now - stamp.stat().st_mtime < TURN_FILE_PRUNE_INTERVAL:
+                return
+        except FileNotFoundError:
+            pass
+    cutoff = now - TURN_FILE_MAX_AGE
+    _prune_audit_receipts(cutoff)
+    _prune_exclusion_markers(cutoff)
+    stamp.touch()
+
+
 def cmd_stop():
     with _audit_guard():
         _rotate_audit()
-        cutoff = time.time() - TURN_FILE_MAX_AGE
-        _prune_audit_receipts(cutoff)
-        for marker in pathlib.Path(MEMORY_DIR).glob("skip_*"):
-            try:
-                if re.fullmatch(r"skip_[0-9a-f]{64}", marker.name) and marker.stat().st_mtime < cutoff:
-                    marker.unlink(missing_ok=True)
-            except FileNotFoundError:
-                pass
+        _prune_turn_files(force=True)
     return 0
 
 
 def cmd_init():
-    from .codex_install import register_hooks
+    from .codex_install import HookImportError, register_hooks
     cfg = _load_config()
     if _connected_target(cfg) is None:
         _connect_checked(None).close()
-    path, changed = register_hooks()
+    try:
+        path, changed = register_hooks()
+    except HookImportError as error:
+        _err(f"N3MC: {error}")
+        return 1
     action = "Registered" if changed else "Reusing"
     print(f"{action} UserPromptSubmit and Stop in {path}")
     print("Review and trust both N3MC-Free-Codex memory hooks in Settings → Hooks (CLI: /hooks).")

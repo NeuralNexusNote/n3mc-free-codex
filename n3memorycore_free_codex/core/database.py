@@ -50,7 +50,7 @@ def _drop_stopwords(terms):
     return kept or terms  # a question made only of function words is searched as typed
 
 
-def fts_terms(query: str) -> list:
+def fts_terms(query: str, stopwords: bool = False) -> list:
     """The trigram search terms of the question (in order, de-duplicated, at most 40)."""
     terms, seen = [], set()
     for word in _FTS_PUNCT_RE.sub(' ', _FTS_CTRL_RE.sub(' ', query or '')).split():
@@ -65,11 +65,13 @@ def fts_terms(query: str) -> list:
             if g not in seen:
                 seen.add(g)
                 terms.append(g)
+    if stopwords:
+        terms = _drop_stopwords(terms)
     return terms[:_FTS_MAX_TERMS]
 
 
-def _build_fts_query(query: str) -> str:
-    terms = fts_terms(query)
+def _build_fts_query(query: str, stopwords: bool = False) -> str:
+    terms = fts_terms(query, stopwords)
     if not terms:
         return ""  # -> skip the trigram search
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
@@ -119,9 +121,9 @@ def bigram_terms(query: str, stopwords: bool = False) -> list:
     return terms[:_FTS_MAX_TERMS]
 
 
-def build_bigram_query(query: str) -> str:
+def build_bigram_query(query: str, stopwords: bool = False) -> str:
     """The bigram words of the question, quoted and joined with OR ('' = no search)."""
-    terms = bigram_terms(query)
+    terms = bigram_terms(query, stopwords)
     if not terms:
         return ""
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
@@ -437,14 +439,14 @@ def _search_fts_table(conn, table, match, limit, since, until):
     return out
 
 
-def search_fts(conn, query, limit=60, since=None, until=None) -> list:
+def search_fts(conn, query, limit=60, since=None, until=None, stopwords=False) -> list:
     """Trigram FTS search; words are quoted and joined with OR."""
-    return _search_fts_table(conn, "memories_fts", _build_fts_query(query), limit, since, until)
+    return _search_fts_table(conn, "memories_fts", _build_fts_query(query, stopwords), limit, since, until)
 
 
-def search_fts_bigram(conn, query, limit=60, since=None, until=None) -> list:
+def search_fts_bigram(conn, query, limit=60, since=None, until=None, stopwords=False) -> list:
     """Search of the CJK bigram index."""
-    return _search_fts_table(conn, "memories_fts_bi", build_bigram_query(query), limit, since,
+    return _search_fts_table(conn, "memories_fts_bi", build_bigram_query(query, stopwords), limit, since,
                              until)
 
 

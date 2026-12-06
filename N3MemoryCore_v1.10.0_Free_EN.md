@@ -1030,6 +1030,8 @@ Supply one command per invocation. Options belong to the commands shown above. C
 
 ### Registration and trust
 
+Before writing hooks.json, run the candidate Python interpreter in isolated mode (-I) and check that it can import the hook module within 60 seconds. If the check fails, leave hooks.json untouched, exit with code 1 and tell the user to reinstall in a virtual environment or a writable system site-packages directory.
+
 Install the package into the selected Python environment before registering. `n3mc-free-codex --init` initializes the local configuration and, in standalone mode, the DB. It registers only `UserPromptSubmit` and `Stop` in `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`). Use `N3MC_CODEX_HOOKS_PATH` to override this path in tests. The command is the absolute installed Python executable followed by `-I -m n3memorycore_free_codex.codex_entry --prompt` or `--stop`, with `timeout: 120` and `statusMessage: "N3MC-Free-Codex memory"`. On Windows, use a PowerShell invocation encoded as UTF-16LE Base64 when the executable path requires quoting. On Unix, shell-quote the path.
 
 Merge only handlers for this edition and entry point. Recognize the legacy Free Codex module `n3memorycore.codex_entry` with the matching flag, as well as the new module. Preserve unrelated handlers, events, and fields. If the file is malformed, report the error and preserve its bytes. Skip an identical rewrite. For a change, back up the original and atomically replace it using a temporary file in the same directory. Keep Codex approval and sandbox settings as configured by the user.
@@ -1039,6 +1041,8 @@ After registration, review and trust both handlers in Codex **Settings → Hooks
 With zero local projects, some desktop builds can show **No hooks found** even when both entries exist in the user `hooks.json`. First verify both entries in the file for the same user and `CODEX_HOME` as the app. If the entries are present, add or open a local folder as a project and reopen **Settings → Hooks**. If the desktop list remains empty, open `/hooks` in the interactive CLI with the same user and `CODEX_HOME` to review and trust both handlers. If the interactive CLI lists Installed 1 / Active 1 for both events, proceed with §6 and §7 using the existing active registrations. Verify registration, trust, and live saving and recall separately.
 
 ### Input and output
+
+The Stop hook also checks for audit receipts and exclusion markers older than 30 days and prunes them at most once every 24 hours.
 
 Each hook reads one UTF-8 JSON object from stdin. Validate `hook_event_name` when present. Use `session_id`, or `thread_id` when absent. Reject differing non-null values, empty IDs, and missing or empty `turn_id`. The body is `prompt` for `UserPromptSubmit` and `last_assistant_message` for `Stop`. Null or blank bodies have no search or DB write. Sanitize isolated surrogates on input. Reject events containing duplicate keys, keys that become identical after sanitization, or non-finite numeric values, including in nested objects. Return status 1 before audit, search, or storage and write a diagnostic to stderr without the event body. The legacy Claude Code system-text prefix filter is removed. Conversation text that happens to start with those strings is ordinary user content.
 
@@ -1141,15 +1145,17 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
-In standalone mode, recognize direct requests for the name of a person in a role at a named organization (Japanese), the time of an event for a given subject (supported Japanese and English forms), and the carrier for a shipment (English questions with Japanese or English evidence). Require the subject and requested attribute in the same visible affirmative clause. For carriers, look for a named carrier used for shipping and the recognized qualifiers from the question, such as domestic, international and samples. Use common expressions and value formats without lists of particular organization, person or carrier names. Questions, unconfirmed statements, times of other events and storage conditions do not establish the requested fact.
+Apply the direct-question evidence check only to a single line of at most 160 characters. In English, use the monetary rule for how-much questions and direct requests for a price, fee or budget. In standalone mode, recognize direct requests for the name of a person in a role at a named organization (Japanese), the time of an event for a given subject (supported Japanese and English forms), and the carrier for a shipment (English questions with Japanese or English evidence). Require the subject and requested attribute in the same visible affirmative clause. For carriers, look for a named carrier used for shipping and the recognized qualifiers from the question, such as domestic, international and samples. Use common expressions and value formats without lists of particular organization, person or carrier names. Questions, unconfirmed statements, times of other events and storage conditions do not establish the requested fact.
 
-For those requests, a row already retrieved by vector or keyword search may pass the score cutoffs if it contains direct evidence. Keep directly supported rows ahead before applying deduplication and result and per-turn limits. After selecting supplementary exchanges, keep strong status only when the result itself or visible rows from its own turn support the request. Move unsupported results to the weak section and remove their exchanges and omission counts. For amounts, phone numbers, email addresses, birth dates, headcounts and other existing value checks, retain the recognizable-value test and leave previously weak rows weak. Skip hypothetical values in questions. Use CPU string matching with the existing candidates, without another SQL query or model call. Keep the response fields and CLI and hook formats compatible. Common forms are covered and paraphrases can be missed.
+Keep a strong candidate when the subject and requested attribute, or the requested item for a value question, are supported by an affirmative clause, even if its value uses an unrecognized format. For those requests, a row already retrieved by vector or keyword search may pass the score cutoffs if it contains direct evidence. Keep directly supported rows ahead before applying deduplication and result and per-turn limits. After selecting supplementary exchanges, keep strong status only when the result itself or visible rows from its own turn support the request. Move unsupported results to the weak section and remove their exchanges and omission counts. For amounts, phone numbers, email addresses, birth dates, headcounts and other existing value checks, retain the recognizable-value test and leave previously weak rows weak. Skip hypothetical values in questions. Use CPU string matching with the existing candidates, without another SQL query or model call. Keep the response fields and CLI and hook formats compatible. Common forms are covered and paraphrases can be missed.
 
 In connected mode the target determines ranking, weak matches and `no_evidence`. Free Codex does not rescore the results and accepts older responses that omit `no_evidence`.
 
 ## 5. Operational protocol
 
 ### 5.1 Complete recording and exclusions
+
+Detect a save refusal only in the user message. A reply is excluded when the turn has a marker or when the event contains a credential. An sk- token must contain at least one digit after the prefix. Words made of letters and hyphens alone do not qualify as sk- tokens.
 
 An eligible nonblank message is preserved without a minimum length or routine-response filter. Before chunking, run `purify_text` once over the entire message and replace fenced code with `[code omitted]`; preserve inline backticks. Slice the original text at paragraph or sentence boundaries when possible, then at a fixed width, with `max_chars=400` and `overlap=40`. Preserve whitespace, including indentation, tabs, and line endings, within nonblank chunks. Discard whitespace-only chunks before assigning `i/N` numbers. Persist `[user]` or `[user i/N]` for prompts and `[claude]` or `[claude i/N]` for replies. Both sides carry Codex's `session_id` and `turn_id`, and `agent_name: codex`.
 
@@ -1173,11 +1179,15 @@ A standalone failed HTTP save must use the direct synchronous fallback or report
 
 ### 5.2 Hook flow and auditing
 
+Prune audit receipts and exclusion markers older than 30 days on Stop, including excluded turns. Use the data folder’s last cleanup timestamp to run at most once every 24 hours. An explicit --stop runs cleanup every time.
+
 Append a UTF-8 JSONL record with keys `ts`, `hook`, `raw`, `payload` before loading config, searching or saving. `raw` contains up to 4,096 characters; `payload` contains the full sanitized event, including code. This is private data. On Stop and `--stop`, rotate `audit.log` to `audit.log.1` once it exceeds 50 MB. On either hook, report an audit write failure in the top-level `systemMessage` and on stderr, and continue processing any eligible body. A Stop that saves the reply successfully can return this warning with exit code 0.
 
 A standalone prompt performs best-effort bounded repair, then searches before saving so it cannot recall itself. The Stop hook saves only the reply supplied by Codex. A blank/null body skips search and DB work. In connected mode follow §3: audit locally, search first on prompts, and save eligible prompt/reply chunks to the verified target. An absent Stop event cannot be recovered automatically.
 
 ### 5.3 Storage and failure handling
+
+After a save request fails because of a communication error or an invalid response, use direct SQLite saves for that chunk and all remaining chunks in the same standalone hook. In connected mode, report the first save failure and stop sending chunks for that hook.
 
 The standalone server handles `/buffer` synchronously. On HTTP failure, timeout or a 200 response with `status: error`, insert directly into SQLite without a vector. `/repair` later indexes missing vectors. An irrecoverable write reports “Physical save failed. Current memories may be lost.” and records a `save_failed` notice. A successful or duplicate save clears it. In standalone mode, if server preparation fails before capture, report the reason on stderr and attempt the same direct SQLite save. If the `root` in `/health` is empty or is not a valid string, treat the data folder as unverified and do not send save or search requests based on that response. Follow §3 and §4 for connected mode, save refusals, and invalid events.
 

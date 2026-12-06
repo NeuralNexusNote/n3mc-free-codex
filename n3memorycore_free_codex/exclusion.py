@@ -28,7 +28,7 @@ _EN_NO_SAVE = re.compile(
     r"off the record\b|do not add (?:this|that) to memory(?=\s*(?:[.!?,;]|$)))", re.I)
 _SECRETS = re.compile(
     r"-----BEGIN (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----|"
-    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
+    r"\b(?:sk-(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
     r"AIza[0-9A-Za-z_-]{30,})\b", re.I)
 _BEARER = re.compile(r"\bBearer\s+([A-Za-z0-9._~+/-]{16,}={0,2})", re.I)

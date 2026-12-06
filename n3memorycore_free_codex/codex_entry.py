@@ -18,7 +18,6 @@ import json
 import math
 import os
 import sys
-import time
 from pathlib import Path
 
 from . import exclusion
@@ -92,7 +91,7 @@ def _audit_once(memory, event, payload, raw, session, turn):
     audit.parent.mkdir(parents=True, exist_ok=True)
     with memory._audit_guard():
         if event == STOP:
-            memory._prune_audit_receipts(time.time() - memory.TURN_FILE_MAX_AGE)
+            _prune_after_stop(memory)
         if receipt.is_file():
             return
         if event == STOP:
@@ -105,6 +104,13 @@ def _audit_once(memory, event, payload, raw, session, turn):
             stream.flush()
             os.fsync(stream.fileno())
         receipt.touch()
+
+
+def _prune_after_stop(memory):
+    try:
+        memory._prune_turn_files()
+    except OSError:
+        print("N3MC: could not prune expired turn metadata.", file=sys.stderr)
 
 
 def _emit(context=None, warning=None):
@@ -139,7 +145,7 @@ def handle(event, stream=None):
 
     try:
         marked = exclusion.is_marked(session, turn)
-        excluded = marked or exclusion.is_save_refusal(body) or exclusion.payload_has_secrets(payload)
+        excluded = marked or (event == PROMPT and exclusion.is_save_refusal(body)) or exclusion.payload_has_secrets(payload)
         if excluded and event == PROMPT and not marked:
             exclusion.mark(session, turn)
     except OSError:
@@ -148,6 +154,13 @@ def handle(event, stream=None):
         _emit(warning=message)
         return 1
     if excluded:
+        if event == STOP:
+            from . import n3memory as memory
+            try:
+                with memory._audit_guard():
+                    _prune_after_stop(memory)
+            except OSError:
+                print("N3MC: could not prune expired turn metadata.", file=sys.stderr)
         print(exclusion.EXCLUDED_NOTICE, file=sys.stderr)
         _emit(warning=exclusion.EXCLUDED_NOTICE)
         return 0
@@ -178,10 +191,19 @@ def handle(event, stream=None):
         chunks = memory.add_chunk_prefixes(memory.chunk_text(memory.purify_text(body)), role)
         project = project_name(payload.get("cwd")) if target else None
         for chunk in chunks:
+            remote = target or (server_ready and memory._FOREIGN_SERVER_ROOT is None)
             status, _ = memory._save_record(
                 chunk, config, server_ready, agent_name="codex", session_id=session,
-                turn_id=turn, target=target, project=project,
+                turn_id=turn, target=target, project=project, fallback=not remote,
             )
+            if remote and status == "error":
+                if target:
+                    failed = True
+                    break
+                server_ready = False
+                status, _ = memory._save_record(
+                    chunk, config, False, agent_name="codex", session_id=session, turn_id=turn,
+                )
             failed = failed or status == "error"
     except Exception as error:
         print(f"N3MC: {event} could not finish ({type(error).__name__})", file=sys.stderr)
