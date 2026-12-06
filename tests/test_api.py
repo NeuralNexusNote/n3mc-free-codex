@@ -204,3 +204,29 @@ def test_value_check_keeps_related_rows_but_distinguishes_evidence(query, conten
     row = {"id": "m", "turn_id": None, "content": content, "weak": False}
     ranked, _, _ = processor._check_visible_values(query, [row], {}, {})
     assert ranked[0]["weak"] is weak
+
+
+@pytest.mark.parametrize(("query", "unrelated", "answer"), [
+    ("山猫書店の店長の氏名は？", "山猫書店の定休日は月曜日。別の店の店長は高橋葵です。",
+     "山猫書店の店長は佐々木凛です。"),
+    ("未登録の虹色旅館のチェックイン時刻は？", "業務データは午前2時にバックアップします。",
+     "虹色旅館のチェックインは15:00です。"),
+    ("虹色旅館のチェックイン時刻は？",
+     "虹色旅館の清掃は午前2時です。虹色旅館の清掃は午前2時、チェックインには身分証明書が必要です。",
+     "虹色旅館のチェックインは15:00です。"),
+    ("業務データのバックアップ時刻は？", "業務データは午前2時まで閲覧できます。",
+     "業務データは毎晩午前2時にバックアップします。"),
+    ("Which carrier handles our international sample shipments?",
+     "Project Maple samples must be stored at minus twenty degrees Celsius.",
+     "海外向けのサンプル発送にはDHLを利用します。"),
+    ("Which courier handles our international sample shipments?",
+     "We ship domestic samples via Local Parcel. Do we ship international samples via Local Parcel?",
+     "We ship international samples using Polar Freight."),
+])
+def test_requested_fact_requires_subject_and_attribute_in_visible_statement(query, unrelated, answer):
+    rows = [
+        {"id": key, "turn_id": key, "content": "[claude] " + text, "weak": False}
+        for key, text in [("unrelated", unrelated), ("answer", answer)]
+    ]
+    ranked, _, _ = processor._check_visible_values(query, rows, {}, {})
+    assert [(row["id"], row["weak"]) for row in ranked] == [("answer", False), ("unrelated", True)]

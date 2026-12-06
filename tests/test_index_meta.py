@@ -1,5 +1,8 @@
 """Layer 5: the meta table, the model-mismatch notice and --reembed. No model needed."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier
 
 import pytest
 
@@ -286,3 +289,26 @@ class TestBigramRepair:
                 break
         assert conn.execute("SELECT COUNT(*) FROM memories_fts_bi").fetchone()[0] == 7
         assert get_meta(conn, "fts_bigram") == "1"
+
+    def test_same_legacy_bigram_row_is_backfilled_once_by_concurrent_repairs(self, conn, cfg, monkeypatch):
+        rowid = add(conn, "同時修復の試験記録", fake_embed("a"))
+        n3memory.run_repair(conn, cfg)
+        conn.execute("DELETE FROM memories_fts_bi WHERE rowid=?", (rowid,))
+        delete_meta(conn, "fts_bigram")
+        barrier = Barrier(2, timeout=5)
+        bigram_text = n3memory.bigram_text
+
+        def both_selected_the_same_row(text):
+            barrier.wait()
+            return bigram_text(text)
+
+        monkeypatch.setattr(n3memory, "bigram_text", both_selected_the_same_row)
+
+        def repair():
+            with closing(get_connection(n3memory.DB_PATH)) as worker:
+                return n3memory.run_repair(worker, cfg, max_records=1)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(repair) for _ in range(2)]
+            assert sorted(attempt.result(timeout=15) for attempt in attempts) == [0, 1]
+        assert conn.execute("SELECT rowid FROM memories_fts_bi").fetchall() == [(rowid,)]

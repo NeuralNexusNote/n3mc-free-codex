@@ -192,6 +192,26 @@ class TestSearchShaping:
         res = hybrid_search(conn, "q", _cfg(min_results=0, pair_max_chars=10))
         assert res["pairs"] == {} and list(res["pairs_omitted"].values()) == [2]
 
+    def test_search_time_bounds_apply_to_supplementary_chunks_and_answer_evidence(self, conn):
+        turn = "exchange"
+        old = "2026-11-01T00:00:00.000000+00:00"
+        current = "2026-11-02T00:00:00.000000+00:00"
+        later = "2026-11-03T00:00:00.000000+00:00"
+        add(conn, "[claude] The budget was $300.", basis(0), ts=old, turn_id=turn)
+        add(conn, "[user] What is the budget?", basis(0), ts=current, turn_id=turn)
+        add(conn, "[claude] The budget was $500.", basis(0), ts=later, turn_id=turn)
+
+        result = hybrid_search(conn, "budget", _cfg(min_results=0), since=current, until=current, query_vec=basis(0))
+        assert [row["content"] for row in result["results"]] == ["[user] What is the budget?"]
+        assert [row["content"] for row in result["pairs"][turn]] == ["[user] What is the budget?"]
+        assert result["pairs_omitted"] == {}
+
+        answer = hybrid_search(conn, "What is the budget?", _cfg(min_results=0),
+                               since=current, until=current, query_vec=basis(0))
+        assert answer["results"]
+        assert all(row["weak"] for row in answer["results"])
+        assert answer["pairs"] == {}
+
     def test_other_session_old_record_survives(self, conn):
         add(conn, "current session, low similarity", vec_with_cos(0.86), session_id="cur")
         add(conn, "other session, 30 days, high similarity", vec_with_cos(0.99), ts=ts_days_ago(30), session_id="old")
@@ -1242,7 +1262,9 @@ class TestSaveFailedNotice:
         monkeypatch.setattr(n3memory, "_connect_checked", locked)
         assert n3memory._save_record("direct record", cfg, False) == ("error", None)
         assert "save_failed" in _notices()
-        monkeypatch.setattr(n3memory, "_post", lambda *args, **kwargs: {"status": status})
+        monkeypatch.setattr(n3memory, "_post", lambda *args, **kwargs: {
+            "status": status, "count": 1 if status == "ok" else 0,
+        })
         assert n3memory._save_record("server record", cfg, True) == (status, None)
         assert "save_failed" not in _notices()
 

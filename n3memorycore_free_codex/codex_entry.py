@@ -1,9 +1,9 @@
-"""Codex UserPromptSubmit and Stop hooks, using the host's conversation IDs."""
+"""Receive one Codex hook event and save it under the host's conversation IDs."""
 import os as _os
 import sys as _sys
 
 if __name__ == "__main__":
-    # Drop the caller's current folder from the import path unless this is the source checkout.
+    # Keep current-folder imports only when running directly from the checkout.
     try:
         _cwd = _os.path.normcase(_os.path.abspath(_os.getcwd()))
         _pkg_parent = _os.path.normcase(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
@@ -15,6 +15,7 @@ if __name__ == "__main__":
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -22,157 +23,175 @@ from pathlib import Path
 
 from . import exclusion
 
+PROMPT = "UserPromptSubmit"
+STOP = "Stop"
+BODY_FIELDS = {PROMPT: "prompt", STOP: "last_assistant_message"}
+
 
 def _sanitize(value):
     if isinstance(value, str):
-        return value.encode("utf-8", "ignore").decode("utf-8")
+        return value.encode("utf-8", errors="ignore").decode("utf-8")
     if isinstance(value, list):
         return [_sanitize(item) for item in value]
     if isinstance(value, dict):
         return {_sanitize(key): _sanitize(item) for key, item in value.items()}
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("non-finite event number")
     return value
+
+
+def _unique_event_fields(pairs):
+    keys = set()
+    for key, _ in pairs:
+        clean = _sanitize(key)
+        if clean in keys:
+            raise ValueError("duplicate event field")
+        keys.add(clean)
+    return dict(pairs)
+
+
+def _valid_id(value):
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _read_event(event, stream):
     raw = stream.read()
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8")
-    payload = _sanitize(json.loads(raw))
-    if not isinstance(payload, dict):
-        raise ValueError("hook event must be a JSON object")
+    original = json.loads(raw, object_pairs_hook=_unique_event_fields)
+    if not isinstance(original, dict):
+        raise ValueError("expected a JSON object")
+    payload = _sanitize(original)
     if payload.get("hook_event_name", event) != event:
-        raise ValueError("hook event name does not match the registered handler")
+        raise ValueError("unexpected hook event name")
     session = payload.get("session_id")
     thread = payload.get("thread_id")
-    for name, value in (("session_id", session), ("thread_id", thread)):
-        if value is not None and (not isinstance(value, str) or not value.strip()):
-            raise ValueError(f"invalid {name}")
-    sid = session or thread
-    tid = payload.get("turn_id")
-    if sid is None or not isinstance(tid, str) or not tid.strip():
-        raise ValueError("missing or invalid session or turn ID")
+    turn = payload.get("turn_id")
+    if any(value is not None and not _valid_id(value) for value in (session, thread)):
+        raise ValueError("invalid session or thread ID")
     if session is not None and thread is not None and session != thread:
-        raise ValueError("session_id and thread_id disagree")
-    key = "prompt" if event == "UserPromptSubmit" else "last_assistant_message"
-    text = payload.get(key)
-    if text is not None and not isinstance(text, str):
-        raise ValueError(f"invalid {key}")
-    sanitized_raw = raw if _contains_no_surrogate(raw, payload) else json.dumps(payload, ensure_ascii=False)
-    return payload, sid, tid, text or "", sanitized_raw
+        raise ValueError("session and thread IDs disagree")
+    session = session or thread
+    if session is None or not _valid_id(turn):
+        raise ValueError("missing session or invalid turn ID")
+    body = payload.get(BODY_FIELDS[event])
+    if body is not None and not isinstance(body, str):
+        raise ValueError("invalid hook body")
+    if original != payload or _sanitize(raw) != raw:
+        raw = json.dumps(payload, ensure_ascii=False)
+    return payload, session, turn, body or "", raw
 
 
-def _contains_no_surrogate(raw, payload):
-    # Escaped lone surrogates are valid JSON text but must be removed from the audit representation.
-    return _sanitize(raw) == raw and json.loads(raw) == payload
-
-
-def _json_output(value):
-    print(json.dumps(value, ensure_ascii=False))
-
-
-def _audit_once(nm, event, payload, raw, sid, tid):
+def _audit_once(memory, event, payload, raw, session, turn):
     from . import paths
 
-    identity = hashlib.sha256(
-        json.dumps([event, sid, tid, payload], sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    log_path = Path(nm.AUDIT_LOG)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    # Serialize append, retry detection and rotation across the two hook processes.
-    with nm._audit_guard():
-        if event == "Stop":
-            nm._prune_audit_receipts(time.time() - nm.TURN_FILE_MAX_AGE)
-        seen = paths.MEMORY_DIR
-        receipt = Path(seen) / "audit_seen" / identity[:2] / identity[2:]
+    identity = json.dumps([event, session, turn, payload], ensure_ascii=False, sort_keys=True)
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    receipt = Path(paths.MEMORY_DIR) / "audit_seen" / digest[:2] / digest[2:]
+    audit = Path(memory.AUDIT_LOG)
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    with memory._audit_guard():
+        if event == STOP:
+            memory._prune_audit_receipts(time.time() - memory.TURN_FILE_MAX_AGE)
         if receipt.is_file():
             return
-        if event == "Stop":
-            nm._rotate_audit()
-        # The deterministic receipt is made only after the audit line is flushed.
+        if event == STOP:
+            memory._rotate_audit()
         receipt.parent.mkdir(parents=True, exist_ok=True)
-        record = {"ts": nm._now_ts(), "hook": event, "raw": raw[:4096], "payload": payload}
-        with log_path.open("ab") as log:
-            log.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
-            log.flush()
-            os.fsync(log.fileno())
+        row = {"ts": memory._now_ts(), "hook": event, "raw": raw[:4096], "payload": payload}
+        line = json.dumps(row, ensure_ascii=False) + "\n"
+        with audit.open("ab") as stream:
+            stream.write(line.encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
         receipt.touch()
 
 
+def _emit(context=None, warning=None):
+    response = {}
+    if context is not None:
+        response["hookSpecificOutput"] = {"hookEventName": PROMPT, "additionalContext": context}
+    if warning:
+        response["systemMessage"] = warning
+    if response:
+        print(json.dumps(response, ensure_ascii=False))
+
+
+def _recall(memory, body, config, server_ready, session, target):
+    try:
+        if not target and server_ready and memory._FOREIGN_SERVER_ROOT is None:
+            memory._hook_repair()
+        query = body[:config["search_query_max_chars"]]
+        return memory._search_output(query, config, server_ready, session, target=target)
+    except Exception as error:
+        print(f"N3MC: prompt search failed ({type(error).__name__})", file=sys.stderr)
+        return memory.render_placeholder("_(memory search unavailable)_", [])
+
+
 def handle(event, stream=None):
-    stream = stream if stream is not None else getattr(sys.stdin, "buffer", sys.stdin)
+    if stream is None:
+        stream = getattr(sys.stdin, "buffer", sys.stdin)
     try:
-        payload, sid, tid, text, raw = _read_event(event, stream)
-    except (UnicodeError, ValueError) as e:
-        # A JSON exception can contain the body in its repr. Emit only this fixed summary.
-        print(f"N3MC: invalid {event} input ({type(e).__name__})", file=sys.stderr)
+        payload, session, turn, body, raw = _read_event(event, stream)
+    except (UnicodeError, ValueError) as error:
+        print(f"N3MC: invalid {event} input ({type(error).__name__})", file=sys.stderr)
         return 1
-    prompt = event == "UserPromptSubmit"
+
     try:
-        marked = exclusion.is_marked(sid, tid)
-        blocked = marked or exclusion.is_save_refusal(text) or exclusion.payload_has_secrets(payload)
-        if blocked and prompt and not marked:
-            exclusion.mark(sid, tid)
+        marked = exclusion.is_marked(session, turn)
+        excluded = marked or exclusion.is_save_refusal(body) or exclusion.payload_has_secrets(payload)
+        if excluded and event == PROMPT and not marked:
+            exclusion.mark(session, turn)
     except OSError:
-        print("N3MC: could not read/write the turn exclusion marker", file=sys.stderr)
-        if prompt:
-            _json_output({"systemMessage": "N3MC could not record the exclusion. Check the memory data folder."})
+        message = "N3MC could not check or record the exclusion. Check the memory data folder."
+        print(message, file=sys.stderr)
+        _emit(warning=message)
         return 1
-    if blocked:
+    if excluded:
         print(exclusion.EXCLUDED_NOTICE, file=sys.stderr)
-        _json_output({"systemMessage": exclusion.EXCLUDED_NOTICE})
+        _emit(warning=exclusion.EXCLUDED_NOTICE)
         return 0
 
-    from . import n3memory as nm
+    from . import n3memory as memory
     from .project import project_name
 
-    audit_warning = None
+    warnings = []
     try:
-        _audit_once(nm, event, payload, raw, sid, tid)
+        _audit_once(memory, event, payload, raw, session, turn)
     except OSError:
-        audit_warning = f"N3MC: {event} audit could not be written."
-        print(audit_warning, file=sys.stderr)
-    if not text.strip():
-        if prompt and audit_warning:
-            _json_output({"systemMessage": audit_warning})
+        warning = f"N3MC: {event} audit could not be written."
+        warnings.append(warning)
+        print(warning, file=sys.stderr)
+    if not body.strip():
+        _emit(warning="\n".join(warnings))
         return 0
-    search = None
+
+    context = None
     failed = False
     try:
-        cfg = nm._load_config()
-        target = nm._connected_target(cfg)
-        server_ok = False if target else nm.ensure_server(cfg)
-        if prompt:
-            try:
-                if target is None and server_ok and nm._FOREIGN_SERVER_ROOT is None:
-                    nm._hook_repair()
-                query = text[:cfg["search_query_max_chars"]]
-                search = nm._search_output(query, cfg, server_ok, sid, target=target)
-            except Exception as exc:
-                # A recall failure must not skip capture of the incoming prompt.
-                print(f"N3MC: prompt search failed ({type(exc).__name__})", file=sys.stderr)
-                search = nm.render_placeholder("_(memory search unavailable)_", [])
-        prefix = "user" if prompt else "claude"
-        chunks = nm.add_chunk_prefixes(nm.chunk_text(nm.purify_text(text)), prefix)
+        config = memory._load_config()
+        target = memory._connected_target(config)
+        server_ready = False if target else memory._ensure_server_for_save(config)
+        if event == PROMPT:
+            context = _recall(memory, body, config, server_ready, session, target)
+        role = "user" if event == PROMPT else "claude"
+        chunks = memory.add_chunk_prefixes(memory.chunk_text(memory.purify_text(body)), role)
         project = project_name(payload.get("cwd")) if target else None
         for chunk in chunks:
-            status, _ = nm._save_record(chunk, cfg, server_ok, agent_name="codex", session_id=sid,
-                                        turn_id=tid, target=target, project=project)
-            failed = status == "error" or failed
-    except Exception as e:
-        print(f"N3MC: {event} could not finish ({type(e).__name__})", file=sys.stderr)
-        if search is None:
-            return 1
+            status, _ = memory._save_record(
+                chunk, config, server_ready, agent_name="codex", session_id=session,
+                turn_id=turn, target=target, project=project,
+            )
+            failed = failed or status == "error"
+    except Exception as error:
+        print(f"N3MC: {event} could not finish ({type(error).__name__})", file=sys.stderr)
         failed = True
-    if prompt:
-        output = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": search}}
-        warnings = [message for message in (audit_warning, nm.FATAL_WARNING if failed else None) if message]
-        if warnings:
-            output["systemMessage"] = "\n".join(warnings)
-        _json_output(output)
-    elif failed:
-        print(nm.FATAL_WARNING, file=sys.stderr)
-        return 1
-    return 0
+
+    if failed:
+        warnings.append(memory.FATAL_WARNING)
+        print(memory.FATAL_WARNING, file=sys.stderr)
+    _emit(context, "\n".join(warnings))
+    return int(failed and context is None)
 
 
 def _utf8_streams():
@@ -183,12 +202,12 @@ def _utf8_streams():
 
 def prompt_main():
     _utf8_streams()
-    return handle("UserPromptSubmit")
+    return handle(PROMPT)
 
 
 def stop_main():
     _utf8_streams()
-    return handle("Stop")
+    return handle(STOP)
 
 
 def main(argv=None):

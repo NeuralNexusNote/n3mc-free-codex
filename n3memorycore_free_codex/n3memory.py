@@ -620,9 +620,14 @@ def _get(path, timeout=HEALTH_TIMEOUT, port=None):
 def _health(port=None, timeout=HEALTH_TIMEOUT):
     try:
         h = _get("/health", timeout=timeout, port=port)
-        return h if isinstance(h, dict) else None
     except Exception:  # noqa: BLE001
         return None
+    if not isinstance(h, dict):
+        return None
+    root = h.get("root")
+    if "root" in h and (not isinstance(root, str) or not root.strip() or "\0" in root):
+        return {**h, "root": None}
+    return h
 
 
 def _request_shutdown(port=None) -> bool:
@@ -1030,6 +1035,17 @@ def ensure_server(cfg=None) -> bool:
     return _no_health_path(cfg)
 
 
+def _ensure_server_for_save(cfg) -> bool:
+    """Let standalone capture proceed to SQLite when server setup fails."""
+    global _NO_SERVER_REASON
+    try:
+        return ensure_server(cfg)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        _NO_SERVER_REASON = f"could not prepare the local memory server ({type(e).__name__})"
+        _err(f"N3MC: {_NO_SERVER_REASON}; trying direct save")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # DB with corruption handling
 # ---------------------------------------------------------------------------
@@ -1327,9 +1343,13 @@ def run_repair(conn, cfg, max_records=None, errors=None) -> int:
                 set_meta(conn, "fts_bigram", "1")
                 break
             for rowid, content in rows:
-                conn.execute("INSERT INTO memories_fts_bi(rowid, content) VALUES (?, ?)",
-                             (rowid, bigram_text(fts_index_text(content))))
-                count += 1
+                # Recheck under SQLite's write lock in case another repair already inserted it.
+                inserted = conn.execute(
+                    "INSERT INTO memories_fts_bi(rowid, content) SELECT ?, ? "
+                    "WHERE NOT EXISTS (SELECT 1 FROM memories_fts_bi WHERE rowid = ?)",
+                    (rowid, bigram_text(fts_index_text(content)), rowid),
+                )
+                count += inserted.rowcount
             conn.commit()
             if budget is not None:
                 budget -= len(rows)
@@ -1476,7 +1496,11 @@ def cmd_reembed() -> int:
                                 (cursor, REPAIR_BATCH)).fetchall()
             if not rows:
                 break
-            vecs = [embed_passage(content, name=model) for _, content in rows]
+            try:
+                vecs = [embed_passage(content, name=model) for _, content in rows]
+            except Exception as e:  # noqa: BLE001
+                _err(f"N3MC: --reembed: embedding failed after {done} / {total} records ({type(e).__name__}: {e})")
+                return 1
             if conn.in_transaction:
                 conn.commit()
             try:
@@ -1878,7 +1902,8 @@ def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn
         try:
             result = _target_post(target, "/buffer", body) if target else _post("/buffer", body)
             status = result.get("status")
-            if status in ("ok", "skipped"):
+            count = result.get("count")
+            if type(count) is int and (status == "ok" and count == 1 or status == "skipped" and count == 0):
                 _clear_notice("save_failed")
                 return status, result.get("reason") if status == "skipped" else None
         except (OSError, ValueError, AttributeError, http.client.HTTPException):
@@ -2136,7 +2161,7 @@ def cmd_buffer(text, agent_name=None):
         return 0
     cfg = _load_config()
     target = _connected_target(cfg)
-    status, reason = _save_record(text, cfg, False if target else ensure_server(cfg), agent_name,
+    status, reason = _save_record(text, cfg, False if target else _ensure_server_for_save(cfg), agent_name,
                                   os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None, target=target)
     if status == "error":
         return 1
@@ -2156,12 +2181,16 @@ def cmd_search(query, since=None, until=None):
     except ValueError as e:
         _err(str(e))
         return 2
-    cfg = _load_config()
-    query = sanitize_surrogates(query)[:cfg["search_query_max_chars"]]
-    target = _connected_target(cfg)
-    ready = bool(query.strip()) and target is None and ensure_server(cfg)
-    sys.stdout.write(_search_output(query, cfg, ready, os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None,
-                                    since, until, target=target))
+    try:
+        cfg = _load_config()
+        query = sanitize_surrogates(query)[:cfg["search_query_max_chars"]]
+        target = _connected_target(cfg)
+        ready = bool(query.strip()) and target is None and ensure_server(cfg)
+        output = _search_output(query, cfg, ready, os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None,
+                                since, until, target=target)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        output = render_placeholder(f"_(memory search unavailable: could not complete search ({type(e).__name__}))_", [])
+    sys.stdout.write(output)
     return 0
 
 
@@ -2170,7 +2199,12 @@ def cmd_repair():
     if _connected_target(cfg):
         _err("N3MC: --repair is available in standalone mode only")
         return 1
-    if not ensure_server(cfg) or _FOREIGN_SERVER_ROOT:
+    try:
+        ready = ensure_server(cfg) and _FOREIGN_SERVER_ROOT is None
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        _err(f"N3MC: --repair skipped: could not prepare the local memory server ({type(e).__name__})")
+        return 0
+    if not ready:
         _err("N3MC: --repair skipped: the local memory server is unavailable")
         return 0
     try:

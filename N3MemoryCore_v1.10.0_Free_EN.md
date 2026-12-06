@@ -59,6 +59,10 @@ python -m n3memorycore_free_codex.n3memory --init
 
 ### Installation destination and prerequisites
 
+When the user requests a live Codex desktop test and authorizes registration in the app settings, continue after the isolated tests. Register `UserPromptSubmit` and `Stop` in the app's hook registry and read back both commands and the registry path in the same turn. Once registration and the pre-trust checks pass, end the Windows desktop reply with the restart and trust request. The agent runs the registration commands.
+
+For a test-only registration, keep the test data separate from everyday memories and preserve the existing hooks the user asked to keep. After the user restarts Codex and trusts both handlers, verify automatic capture over three turns in a new chat and recall from another chat. When removing the temporary registration after the test, remove only the two handlers added for it and verify that the existing hooks remain. If a running Codex process retains the old definitions, leave a temporary script at the same path that exits with code 0, then ask the user to quit and restart Codex. After restart, verify that the two test hooks are absent from Settings → Hooks before deleting that script.
+
 For a new setup, inspect the current folder before generating files. Show its absolute path and explain: “N3MemoryCore will be installed here: <absolute path>. Its code stays here; moving or deleting an editable installation breaks its hooks. Continue?” Wait for confirmation unless the user has already authorized that destination. Do not ask again for an already authorized folder. An existing Free Codex checkout may be repaired in place, preserving unrelated files and recoverable local changes. If a new destination contains another project's files, stop before writing and direct the user to a dedicated empty folder. Never install into the home folder itself or a system folder.
 
 Before implementation, run `python --version` or `python3 --version` and confirm Python 3.10 or newer. On Windows also try `py -3 --version` before deciding Python is missing. A Microsoft Store alias that opens the Store or says “Python was not found” is not a usable interpreter. If none is available, stop setup and give these beginner-friendly steps, one action per step:
@@ -158,6 +162,7 @@ n3mc-free-codex/
 │   ├── n3memory.py
 │   ├── codex_entry.py
 │   ├── codex_install.py
+│   ├── exclusion.py
 │   └── core/
 │       ├── __init__.py
 │       ├── database.py
@@ -910,7 +915,7 @@ Bulk migrations inside `/repair` (vector re-indexing, FTS punctuation cleaning) 
 
 The **FTS punctuation cleaning** is the exception: processed rows do not drop out of its result set (they are only UPDATEd), so `OFFSET 0` would never finish. Page it with a keyset instead: `WHERE rowid > <last rowid of the previous batch> ORDER BY rowid LIMIT 200`. **Carry on where the last call stopped**: write the last rowid done to the `meta` key `fts_punct_cursor` in the same transaction as each batch's rewrites; the next call starts after it, not at rowid 0 (so calls with `max_records` keep moving on, also across restarts). When the last row has been read, write `fts_punct_cleaned` and delete `fts_punct_cursor`. (Without the cursor, every call with a limit would start again at rowid 0, never reach row 201, and never write the marker.)
 
-Select records missing any of the vector, trigram, or bigram indexes, even after migration completes. Share max_records across punctuation cleanup, bigram backfill, text index rebuild, and missing-index repair. Resume on the next call when the budget runs out. Test an isolated bigram loss after migration and a legacy database with a one-record limit.
+Select records missing any of the vector, trigram, or bigram indexes, even after migration completes. Share max_records across punctuation cleanup, bigram backfill, text index rebuild, and missing-index repair. Resume on the next call when the budget runs out. Test an isolated bigram loss after migration and a legacy database with a one-record limit. When backfilling the bigram index for a legacy DB, recheck each row at write time and insert only if it is still missing. If multiple repairs select the same row, insert it once and count it only in the repair that inserted it.
 
 ### Index metadata (`meta` table) and `--reembed`
 
@@ -958,7 +963,7 @@ python -m n3memorycore_free_codex.n3memory --search "keyword" --since 2026-01-01
 ```
 
 - Accepted as options on `--search` and `--list`.
-- AND-combines `WHERE timestamp >= ? AND timestamp <= ?` against the existing `timestamp` column. No schema additions.
+- AND-combines `WHERE timestamp >= ? AND timestamp <= ?` against the existing `timestamp` column. No schema additions. In standalone mode, `--search` applies the same time bounds to supplementary exchanges. Out-of-range chunks are excluded from context, answer evidence, and the character-budget omission count. In connected mode, the client sends the time bounds to the target and displays the target's search results.
 - **Parsing (`_parse_time_bound`)**: accept a date (`2026-11-13`) or an ISO 8601 datetime with `T` or a space between date and time (`2026-11-13T09:00`, `2026-11-13 09:00:00`), with or without an offset (`+09:00`, `Z`). A date-only `since` means 00:00:00 and a date-only `until` means 23:59:59.999999.
 - **Time zone**: a value without an offset (including every date-only value) is read in the **local time zone** of the machine — the same clock as `saved=` in the output — and converted to UTC. A value with an offset is converted to UTC as given. The converted bound is formatted exactly like the stored `timestamp` values (the format `insert_memory` writes, UTC) so the string comparison in SQL is correct. **A value the local time zone cannot be applied to is read as UTC**: on Windows `astimezone()` raises `OSError` before 1970 and near the end of the year 9999 (`--since 1969-01-01`, `--until 9999-12-31`). A value that the time difference moves outside the years 1–9999 becomes `0001-01-01T00:00:00+00:00` or `9999-12-31T23:59:59.999999+00:00`. Uncaught, the CLI ends with a traceback and `/search` returns 500.
 - **Format of the stored `timestamp`**: every record is saved with `datetime.now(timezone.utc).isoformat()` — for example `2026-11-13T01:34:56.123456+00:00` (microseconds, offset `+00:00`, never `Z`). The bounds of `--since` / `--until` are produced with `dt.astimezone(timezone.utc).isoformat()`. SQL compares these values as strings, so another format (a `Z` suffix, no microseconds) would compare wrongly against the rows of an existing DB. A stored value without an offset is read as UTC by `time_decay`; a value that cannot be parsed gives `time_decay` = 1.0.
@@ -1005,14 +1010,14 @@ Existing user DBs MUST continue to operate under the new specification without r
 |---|---|
 | `--help` | Prints usage and exits with status 0. Running without a command also prints usage. |
 | `--init` | Initializes local config and, in standalone mode, the DB. Writes or reuses the two hook registrations and prints their location or reuse. The user grants trust separately. |
-| `--buffer TEXT [--agent-id NAME]` | Save locally in standalone mode or to the verified target in connected mode. A text argument of `-` reads UTF-8 stdin. Invalid UTF-8 reports an error on stderr and exits with status 1 without saving. `NAME` is written to `agent_name` unchanged, including an explicitly empty string. Prints `Saved 1 record.` or a skip reason on stdout (status 0). Prints a save failure on stderr (status 1). |
-| `--search QUERY [--since DATE] [--until DATE]` | Prints recalled memory Markdown. Connected mode queries the verified original server. An unavailable search prints its reason in the Markdown (status 0). An invalid time bound prints an error on stderr (status 2). |
+| `--buffer TEXT [--agent-id NAME]` | Save locally in standalone mode or to the verified target in connected mode. A text argument of `-` reads UTF-8 stdin. Invalid UTF-8 reports an error on stderr and exits with status 1 without saving. `NAME` is written to `agent_name` unchanged, including an explicitly empty string. Prints `Saved 1 record.` or a skip reason on stdout (status 0). A server response confirms a save only with status ok and integer count 1, or a skip with status skipped and integer count 0. A malformed reply does not confirm a save. In standalone mode the CLI attempts a direct save. A failed save or an unconfirmed connected save prints a failure on stderr (status 1). |
+| `--search QUERY [--since DATE] [--until DATE]` | Prints recalled memory Markdown. Connected mode queries the verified original server. An unavailable search prints its reason in the Markdown (status 0), including errors loading local settings or preparing the server. An invalid time bound prints an error on stderr (status 2). |
 | `--list [--since DATE] [--until DATE] [--format text\|jsonl]` | Lists local records; text ends with `Total: N records`. Text uses the four tab-separated columns in §6. JSONL preserves all eight identity/content fields and sends its total to stderr, leaving stdout valid JSONL. |
 | `--show-turn ID` | Prints full local records with their IDs and display times, in user-before-reply order, ending with the total. |
 | `--recall-thread ID [--before N] [--after N] [--format text\|jsonl]` | Prints the local target and its same-conversation neighbors in rowid order. Both counts default to 2. Negative counts are treated as zero. The total goes to stdout in text mode and stderr in JSONL mode. |
-| `--repair` | Requests unbounded standalone index repair. Prints the repaired count when positive. A server unavailable before repair yields a skip notice on stderr (status 0). A failed request or invalid response reports an error (status 1). |
-| `--reembed` | Rebuilds standalone vectors in batches. Reports progress on stderr and the completed count on stdout. A failed preflight or invalid stored resume cursor reports the reason on stderr and exits with status 1 without changing the vectors or resume cursor. |
-| `--hook-submit` | Compatibility entry for `UserPromptSubmit`. Reads UTF-8 event JSON on stdin and returns the context JSON, or a JSON object with a `systemMessage` and no message body for an excluded turn. |
+| `--repair` | Requests unbounded standalone index repair. Prints the repaired count when positive. A server unavailable before repair, including errors preparing or checking it, yields a skip notice on stderr (status 0). A failed request or invalid response reports an error (status 1). |
+| `--reembed` | Rebuilds standalone vectors in batches. Reports progress on stderr and the completed count on stdout. A failed preflight or invalid stored resume cursor reports the reason on stderr and exits with status 1 without changing the vectors or resume cursor. A failure while embedding a batch reports the completed count and reason on stderr, keeps the last committed resume cursor, and exits with status 1. |
+| `--hook-submit` | Compatibility entry for `UserPromptSubmit`. Reads UTF-8 event JSON on stdin and returns the context JSON, or a JSON object with a `systemMessage` and no message body for an excluded turn. A null or blank body skips recall and exits with status 0 and empty stdout when there is no notice to deliver. |
 | `--save-claude-turn` | Compatibility entry for `Stop`. Reads UTF-8 event JSON on stdin and normally leaves stdout empty. Both compatibility entries follow §4 for status messages and errors. |
 | `--stop` | Rotates the local audit log and expires old skip markers. Normally quiet. The resident server stays running. |
 | `--run-server` | Internal entry for the local FastAPI process. If a healthy memory server already listens on the configured port, report the conflict (status 1) and leave that server's PID file intact. |
@@ -1035,7 +1040,7 @@ With zero local projects, some desktop builds can show **No hooks found** even w
 
 ### Input and output
 
-Each hook reads one UTF-8 JSON object from stdin. Validate `hook_event_name` when present. Use `session_id`, or `thread_id` when absent. Reject differing non-null values, empty IDs, and missing or empty `turn_id`. The body is `prompt` for `UserPromptSubmit` and `last_assistant_message` for `Stop`. Null or blank bodies have no search or DB write. Sanitize isolated surrogates on input. The legacy Claude Code system-text prefix filter is removed. Conversation text that happens to start with those strings is ordinary user content.
+Each hook reads one UTF-8 JSON object from stdin. Validate `hook_event_name` when present. Use `session_id`, or `thread_id` when absent. Reject differing non-null values, empty IDs, and missing or empty `turn_id`. The body is `prompt` for `UserPromptSubmit` and `last_assistant_message` for `Stop`. Null or blank bodies have no search or DB write. Sanitize isolated surrogates on input. Reject events containing duplicate keys, keys that become identical after sanitization, or non-finite numeric values, including in nested objects. Return status 1 before audit, search, or storage and write a diagnostic to stderr without the event body. The legacy Claude Code system-text prefix filter is removed. Conversation text that happens to start with those strings is ordinary user content.
 
 ```json
 {"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"t1","prompt":"Example","cwd":"/project"}
@@ -1112,7 +1117,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
   "pairs": {"<turn_id>": [{"id": "...", "content": "...", "timestamp": "..."}, ...]},
   "pairs_omitted": {"<turn_id>": <number of chunks omitted due to pair_max_chars>},
   "no_evidence": true,  // optional from a connected target, omitted in standalone responses
-  "pairs_incomplete": true  // only when a supplementary lookup fails; normal size limits use pairs_omitted.
+  "pairs_incomplete": true, // only when a supplementary lookup fails; normal size limits use pairs_omitted.
+  "search_failed_sources": ["vector", "bigram"]  // present only when at least one search source fails.
 }
 
 // "weak": true for the weak matches added by the minimum-results fill
@@ -1135,7 +1141,9 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
-In standalone mode, after selecting the ranked records and supplementary exchanges, check direct Japanese or English questions about amounts, phone numbers, email addresses, opening or closing times, dates of birth and headcounts for recognizable values. Check visible statements in a strong record and its same-turn evidence. A question containing a hypothetical value does not confirm it. Keep unsupported records as weak matches, exclude their exchanges and omission counts, and preserve relative order within the strong and weak sections. Keep previously weak records weak. Use CPU string matching without another SQL query or model call. The response fields and CLI and hook formats stay compatible. This check recognizes common forms and does not establish that every matching value is the requested fact.
+In standalone mode, recognize direct requests for the name of a person in a role at a named organization (Japanese), the time of an event for a given subject (supported Japanese and English forms), and the carrier for a shipment (English questions with Japanese or English evidence). Require the subject and requested attribute in the same visible affirmative clause. For carriers, look for a named carrier used for shipping and the recognized qualifiers from the question, such as domestic, international and samples. Use common expressions and value formats without lists of particular organization, person or carrier names. Questions, unconfirmed statements, times of other events and storage conditions do not establish the requested fact.
+
+For those requests, a row already retrieved by vector or keyword search may pass the score cutoffs if it contains direct evidence. Keep directly supported rows ahead before applying deduplication and result and per-turn limits. After selecting supplementary exchanges, keep strong status only when the result itself or visible rows from its own turn support the request. Move unsupported results to the weak section and remove their exchanges and omission counts. For amounts, phone numbers, email addresses, birth dates, headcounts and other existing value checks, retain the recognizable-value test and leave previously weak rows weak. Skip hypothetical values in questions. Use CPU string matching with the existing candidates, without another SQL query or model call. Keep the response fields and CLI and hook formats compatible. Common forms are covered and paraphrases can be missed.
 
 In connected mode the target determines ranking, weak matches and `no_evidence`. Free Codex does not rescore the results and accepts older responses that omit `no_evidence`.
 
@@ -1153,6 +1161,8 @@ Check quoted JSON keys in message text, backtick-delimited assignment values, an
 
 The registered hooks and their CLI compatibility entries share text extraction and exclusion checks before auditing, searching or writing to the DB. Create the exclusion marker idempotently for the same `(session_id, turn_id)`. Stop checks it before auditing or saving. Report marker I/O errors without including the content. Use the host-provided `turn_id`.
 
+Recognize standalone requests such as 「これは保存しないでください。」, 「これを記録しないでください」 and 「この内容は保存しないでください」. Match the full Japanese sentence, including its allowed subject and request ending. Preserve implementation requests such as 「この関数は結果を保存しないで返すように直して」 and quoted specification wording such as 「『これは保存しないでください。』と表示する仕様です。」.
+
 ### Complete-recording invariants
 
 Keep every eligible nonblank prompt and reply, including two-character replies, five-character prompts, and routine responses such as `ok`, `yes` and `thanks`. Do not add minimum-length or routine-response filters. Apply only the documented transformations and exclusions. Never truncate long messages before chunking, silently drop a chunk, or deduplicate merely similar text.
@@ -1163,13 +1173,13 @@ A standalone failed HTTP save must use the direct synchronous fallback or report
 
 ### 5.2 Hook flow and auditing
 
-Append a UTF-8 JSONL record with keys `ts`, `hook`, `raw`, `payload` before loading config, searching or saving. `raw` contains up to 4,096 characters; `payload` contains the full sanitized event, including code. This is private data. On Stop and `--stop`, rotate `audit.log` to `audit.log.1` once it exceeds 50 MB. Report audit failures.
+Append a UTF-8 JSONL record with keys `ts`, `hook`, `raw`, `payload` before loading config, searching or saving. `raw` contains up to 4,096 characters; `payload` contains the full sanitized event, including code. This is private data. On Stop and `--stop`, rotate `audit.log` to `audit.log.1` once it exceeds 50 MB. On either hook, report an audit write failure in the top-level `systemMessage` and on stderr, and continue processing any eligible body. A Stop that saves the reply successfully can return this warning with exit code 0.
 
 A standalone prompt performs best-effort bounded repair, then searches before saving so it cannot recall itself. The Stop hook saves only the reply supplied by Codex. A blank/null body skips search and DB work. In connected mode follow §3: audit locally, search first on prompts, and save eligible prompt/reply chunks to the verified target. An absent Stop event cannot be recovered automatically.
 
 ### 5.3 Storage and failure handling
 
-The standalone server handles `/buffer` synchronously. On HTTP failure, timeout or a 200 response with `status: error`, insert directly into SQLite without a vector. `/repair` later indexes missing vectors. An irrecoverable write reports “Physical save failed. Current memories may be lost.” and records a `save_failed` notice. A successful or duplicate save clears it.
+The standalone server handles `/buffer` synchronously. On HTTP failure, timeout or a 200 response with `status: error`, insert directly into SQLite without a vector. `/repair` later indexes missing vectors. An irrecoverable write reports “Physical save failed. Current memories may be lost.” and records a `save_failed` notice. A successful or duplicate save clears it. In standalone mode, if server preparation fails before capture, report the reason on stderr and attempt the same direct SQLite save. If the `root` in `/health` is empty or is not a valid string, treat the data folder as unverified and do not send save or search requests based on that response. Follow §3 and §4 for connected mode, save refusals, and invalid events.
 
 Exact deduplication compares only within the supplied `turn_id`, or across the DB for an unpaired manual record. Check once before embedding and again inside the `BEGIN IMMEDIATE` write transaction with the 10-second SQLite busy timeout. A duplicate returns `{"status":"skipped","count":0,"reason":"exact_duplicate"}`. Similar but unequal text must be kept. A record count that fails to increase after an INSERT reports an error.
 
@@ -1229,6 +1239,8 @@ In UserPromptSubmit, an unexpected exception during pre-search repair, lookup, o
 ### embed_query Failure Warning
 
 If `embed_query` raises an exception (model not loaded, GPU failure, etc.), the search continues with BM25 alone and zero vector candidates. **Because this fallback significantly reduces recall, emit a single `Warning: vector search degraded (embed_query failed: <reason>)` message to stderr** — do not let recall silently degrade.
+
+When vector search, trigram FTS, or bigram FTS fails, include the corresponding `vector`, `trigram`, or `bigram` in the optional `search_failed_sources` field. CLI output and Codex `additionalContext` keep ranked hits from the available sources and identify the failed sources. An empty partial result explicitly describes the available sources. When all sources fail, emit `memory search unavailable`. Record exception details on the server and keep them out of the context sent to Codex.
 
 ### Top-K Chunk-Duplication Cap
 
@@ -1494,6 +1506,10 @@ Embeddings are replaced with deterministic fake vectors built from `zlib.crc32` 
 
 Check the rendered notice for a connected target’s `no_evidence: true` and rendering of older responses without the key.
 
+Send 「これは保存しないでください。」 through both Codex hooks with a shared session and turn ID. In standalone and connected configurations, verify both exclusion notices, zero audit entries, zero search and storage calls, and zero DB rows for that turn. The next ordinary turn in the same session must save its user and assistant rows under its own turn ID. Include the other direct refusals, quoted wording and the implementation-request counterexample.
+
+Test both missing and saved evidence. A shop’s closing day cannot answer its manager’s name, and its saved name must be strong. The recorded time of an event must remain retrievable and cannot support another subject’s check-in time. International sample shipments must return the correct carrier in the first three strong rows and keep sample storage weak. Compare the ranked and strong rows before and after the change and test additional Japanese and English questions on new subjects.
+
 ### Search, chunking and hook-command regression cases
 
 | Area | Required checks |
@@ -1567,7 +1583,7 @@ Codex completes generation, isolated checks, installation and registration withi
 
 ### Phase 2: Debugging (Sol)
 
-Continue with **Sol** and paste the following 3 prompts **one at a time, in order**.
+Continue with **Sol** and paste the following 4 prompts **one at a time, in order**.
 
 **① Data Flow Trace** (check for data loss along the pipeline)
 ```
@@ -1592,7 +1608,20 @@ Use the same temporary data root in two independent Codex sessions with hooks di
 Please make any necessary corrections.
 ```
 
-Once all 3 are done, proceed to Phase 3.
+**④ Failure and Recovery Tests** (check whether faults cause memory loss)
+```
+Regarding N3MemoryCore:
+Use a dedicated temporary data root, SQLite database, and available loopback port. Save one baseline record before starting. Leave everyday databases and hook settings alone. For each test, check the exit status, stdout, stderr, notices, SQLite contents, and a retry after recovery.
+
+1. Server shutdown: Verify the test server's data root and PID before stopping it. Reproduce the restart cooldown with .memory/server_start_failed in the test data root. Check that --repair exits 0 with a skip notice and that the prompt hook exits 0, reports unavailable search in JSON, and saves directly to SQLite. Clear the test marker and verify that --search exits 0, restarts the server, and retrieves the record saved during the outage.
+2. Database write failure: Hold BEGIN IMMEDIATE on a separate connection to the test DB and try saving with --buffer, --hook-submit, and --save-claude-turn. Check that --buffer and the Stop hook exit 1. If the prompt hook can return recall, it must exit 0 and report the save failure in systemMessage. Check stderr and the save_failed notice, verify that existing rows remain intact, and confirm that the failed inputs were absent from the DB. Release the lock and resend the same inputs. Each text must be saved once, the notice must clear, and each retried hook event must have only one audit entry.
+3. Invalid input: Send invalid UTF-8 to --buffer -, malformed JSON to the prompt hook, and conflicting session_id and thread_id fields to the Stop hook. Each command must exit 1 with empty stdout and a diagnostic on stderr. Check that a reversed --search date range exits 2. Confirm that the invalid attempts leave the DB and audit log unchanged, then correct each input and verify that the retry exits 0 and saves or searches as expected.
+4. Bad health response: Have a test HTTP server return a root of the wrong type, such as an array, from /health. Check that the folder is reported as unverified and that standalone --buffer exits 0 and saves locally. The only request to the server returning the malformed response must be GET /health. Also inject a PermissionError during server preparation in an isolated test and verify that --buffer and both hooks proceed to direct saving.
+
+Make any necessary corrections, then repeat the affected failure and recovery checks. Append the results to the N3MC v1.10.0 Evidence Report. Retain test hooks and test data until all subsequent checks are complete.
+```
+
+Once all 4 are done, proceed to Phase 3.
 
 ---
 

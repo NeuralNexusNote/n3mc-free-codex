@@ -471,7 +471,7 @@ def _cap_per_turn(results, limit, cap=2):
     return chosen
 
 
-def _build_pairs(conn, results, cfg):
+def _build_pairs(conn, results, cfg, *, since=None, until=None):
     top_n = _cfg(cfg, "pair_top_n")
     max_chars = _cfg(cfg, "pair_max_chars")
     pairs, omitted = {}, {}
@@ -493,6 +493,10 @@ def _build_pairs(conn, results, cfg):
             print(f"Warning: supplementary exchange lookup failed ({type(e).__name__})", file=sys.stderr)
             incomplete = True
             continue
+        # Match the timestamp bounds used by vector/FTS before sizing or checking answer evidence.
+        if since or until:
+            siblings = [row for row in siblings if (not since or row["timestamp"] >= since)
+                        and (not until or row["timestamp"] <= until)]
         if not siblings:
             continue
         rows = []
@@ -549,6 +553,76 @@ def _related_evidence_bonus(query, top_matches, pool, weight, stopwords=False):
             for rid, matched in candidates.items() if matched}
 
 
+SEARCH_SOURCES = ("vector", "trigram", "bigram")
+
+_CLOCK_VALUE = (r"\d{1,2}\s*[:：]\s*\d{2}|[\d一二三四五六七八九十]+\s*時(?!間)|"
+                r"\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)\b|正午|深夜零時|\b(?:noon|midnight)\b|24時間")
+_JA_NAME_REQUEST = re.compile(r"(?:未登録の)?(?P<subject>[^。！？?]+)の(?P<role>[^の\s]{1,16})の"
+                              r"(?:氏名|名前)(?:は|を教えて)(?:誰ですか)?[？?。]?$")
+_JA_TIME_REQUEST = re.compile(r"(?:未登録の)?(?:(?P<subject>[^。！？?]+)の)?"
+                              r"(?P<action>[^の\s]{1,24}?(?=時刻)|開館|開店|開場|閉館|閉店|閉場|"
+                              r"開始|終了|チェックイン|チェックアウト|バックアップ)"
+                              r"(?:時刻|時間)(?:は|を教えて)[？?。]?$")
+_EN_TIME_REQUEST = re.compile(r"what time (?:does|did) (?P<subject>.+?) "
+                              r"(?P<action>open|close|start|end|check in)\s*[?]?$", re.I)
+_CARRIER_REQUEST = re.compile(r"\b(?:which|what)\s+(?:(?:shipping|delivery)\s+)?"
+                              r"(?:carrier|courier)\b", re.I)
+_SHIPMENT = re.compile(r"発送|配送|出荷|\b(?:ship(?:s|ped|ping|ments?)?|deliver(?:s|y|ies|ed)?)\b", re.I)
+_SHIPMENT_QUALIFIERS = tuple(re.compile(pattern, re.I) for pattern in (
+    r"海外|国際|\b(?:international|overseas)\b",
+    r"国内|\bdomestic\b",
+    r"サンプル|試料|\bsamples?\b",
+))
+# A service name may be an acronym, a mixed-case brand, or several capitalized words.
+_PROVIDER = r"[A-Z][A-Za-z0-9&.-]+(?:[ -][A-Z][A-Za-z0-9&.-]+){0,4}"
+_CARRIER_STATEMENT = re.compile(
+    rf"(?:には?|では|で)[ \t]*{_PROVIDER}[ \t]*(?:を(?:利用|使用|採用)|で(?:発送|配送|出荷))|"
+    rf"(?:配送業者|運送会社|配送会社)(?:は|：)[ \t]*{_PROVIDER}|"
+    rf"\b(?:[Uu]se|[Uu]sing|[Vv]ia|[Ww]ith|[Bb]y|(?:[Cc]arrier|[Cc]ourier) is)\s+{_PROVIDER}\b|"
+    rf"\b{_PROVIDER}\s+(?:handles|ships|delivers)\b"
+)
+_UNCONFIRMED = re.compile(
+    r"未定|未確認|不明|未登録|未決定|わかりません|分かりません|"
+    r"かもしれ|してください|(?:利用|使用|採用|発送|配送|出荷)しない|"
+    r"\b(?:unknown|unconfirmed|undecided|maybe|might|hypothetically|not|never)\b", re.I)
+_EVIDENCE_SENTENCE = re.compile(r"(?<=[。！？!?])|(?<=\.)\s+|\n")
+_EVIDENCE_CLAUSE = re.compile(r"[,、，;；]")
+
+
+def _scoped_fact(query):
+    """Return a statement pattern and any additional subject terms for a direct question."""
+    query = query.strip()
+    if match := _JA_NAME_REQUEST.fullmatch(query):
+        subject, role = (re.escape(match[key]) for key in ("subject", "role"))
+        name = r"[\u3400-\u9fff々ァ-ヺー]{2,12}(?:[ \u3000・][\u3400-\u9fff々ァ-ヺー]{1,12})?"
+        return re.compile(rf"{subject}(?:の|では|は){role}(?:の(?:氏名|名前))?"
+                          rf"(?:は|：)\s*(?:{name}|{_PROVIDER})(?:さん)?"
+                          r"(?:です|でした|に決定|[。！]|$)"), ()
+    if match := _JA_TIME_REQUEST.fullmatch(query):
+        subject = match["subject"]
+        terms = (re.compile(re.escape(subject)),) if subject else ()
+        action = re.escape(match["action"])
+        return re.compile(rf"{action}[^。！？?;；]{{0,32}}(?:{_CLOCK_VALUE})|"
+                          rf"(?:{_CLOCK_VALUE})[^。！？?;；]{{0,24}}{action}"), terms
+    if match := _EN_TIME_REQUEST.fullmatch(query):
+        subject = re.sub(r"^(?:the|a|an) ", "", match["subject"], flags=re.I)
+        action = re.escape(match["action"])
+        return re.compile(rf"\b{action}(?:s|ed)?\b[^;]{{0,24}}(?:{_CLOCK_VALUE})", re.I), (
+            re.compile(rf"\b{re.escape(subject)}\b", re.I),)
+    if _CARRIER_REQUEST.search(query):
+        terms = tuple(term for term in _SHIPMENT_QUALIFIERS if term.search(query))
+        return _CARRIER_STATEMENT, (_SHIPMENT, *terms)
+    return None
+
+
+def _has_scoped_fact(row, scoped):
+    value, terms = scoped
+    return any(value.search(clause) and all(term.search(clause) for term in terms)
+               for s in _EVIDENCE_SENTENCE.split(fts_index_text(row["content"]))
+               if not s.rstrip().endswith(("?", "？")) and not _UNCONFIRMED.search(s)
+               for clause in _EVIDENCE_CLAUSE.split(s))
+
+
 # Only check direct requests for a value whose form is reasonably predictable.
 # Topic searches such as "電話番号の変更手順" should still find procedural records.
 _FACT_REQUESTS = [
@@ -563,8 +637,7 @@ _FACT_REQUESTS = [
      r"[\w.+-]{1,64}@[\w.-]{1,253}\.\w+"),
     (r"(?:開館|開店|開場|閉館|閉店|閉場|開始|終了|チェックイン)(?:時刻|時間)(?:は[？?]?$|を教えて)|"
      r"\bwhat time\b[^?\n]{0,80}\b(?:open|close|start|end)\b",
-     r"\d{1,2}\s*[:：]\s*\d{2}|[\d一二三四五六七八九十]+\s*時(?!間)|"
-     r"\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)\b|正午|深夜零時|\b(?:noon|midnight)\b|24時間"),
+     _CLOCK_VALUE),
     (r"(?:誕生日|生年月日)(?:は[？?]?$|を教えて)|\bwhen\b[^?\n]{0,80}\b(?:birthday|born)\b",
      r"\d{1,2}月\d{1,2}日|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b"),
     (r"何人(?:ですか|いますか|まで|[？?]|$)|\bhow many\s+(?:people|staff|employees|members)\b",
@@ -574,14 +647,17 @@ _FACT_REQUESTS = [(re.compile(q, re.I), re.compile(v, re.I)) for q, v in _FACT_R
 
 
 def _check_visible_values(query, results, pairs, omitted):
+    scoped = _scoped_fact(query)
     value = next((v for q, v in _FACT_REQUESTS if q.search(query)), None)
-    if value is None:
+    if scoped is None and value is None:
         return results, pairs, omitted
 
     def has_value(row):
+        if scoped is not None:
+            return _has_scoped_fact(row, scoped)
         # Strip role/chunk labels and skip questions, including hypothetical amounts.
         text = fts_index_text(row["content"])
-        sentences = re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n", text)
+        sentences = _EVIDENCE_SENTENCE.split(text)
         return any(value.search(s) for s in sentences if not s.rstrip().endswith(("?", "？")))
 
     strong = [r for r in results if not r["weak"]]
@@ -598,17 +674,19 @@ def _check_visible_values(query, results, pairs, omitted):
 def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None, query_vec=None,
                   embed_fn=None):
     """Vector + FTS search with the ranking formula and the result shaping of §5.
-    Returns {"results", "pairs", "pairs_omitted"}."""
+    Returns ranked hits and exchanges, with failed search sources when applicable."""
     empty ={"results": [], "pairs": {}, "pairs_omitted": {}}
     if not query or not query.strip():
         return empty
     limit = int(_cfg(cfg, "search_result_limit"))
     k = 3 * limit
+    failed_sources = []
     if query_vec is None:
         try:
             query_vec = (embed_fn or embed_query)(query)
         except Exception as e:  # noqa: BLE001
             query_vec = None
+            failed_sources.append("vector")
             print(f"Warning: vector search degraded (embed_query failed: {type(e).__name__}: {e})",
                   file=sys.stderr)
     vec_rows = []
@@ -617,17 +695,22 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
             vec_rows = search_vector(conn, query_vec, k, since, until)
         except Exception as e:  # noqa: BLE001
             print(f"Warning: vector search failed ({type(e).__name__}: {e})", file=sys.stderr)
-            vec_rows = []
+            failed_sources.append("vector")
     try:
         tri_rows = search_fts(conn, query, k, since, until)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         tri_rows = []
+        failed_sources.append("trigram")
     try:
         bi_rows = search_fts_bigram(conn, query, k, since, until)
     except Exception as e:  # noqa: BLE001
         print(f"Warning: bigram keyword search failed ({type(e).__name__}: {e})", file=sys.stderr)
         bi_rows = []
+        failed_sources.append("bigram")
+
+    if len(failed_sources) == len(SEARCH_SOURCES):
+        return {**empty, "search_failed_sources": failed_sources}
 
     small_db = count_memories(conn) <= 2
     threshold = _cfg(cfg, "bm25_min_threshold")
@@ -697,6 +780,15 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
                 rc = real_cos.get(r["rowid"])
                 weak_pool[r["rowid"]] = make(r["rowid"], rc if rc is not None else 0.0)
         main = kept
+    scoped = _scoped_fact(query)
+    if scoped is not None:
+        # A retrieved statement with direct evidence can pass the score gate. Keep other
+        # candidates for the weak section and still apply the display limits below.
+        promoted = [r for r in weak_pool.values() if _has_scoped_fact(r, scoped)]
+        for r in promoted:
+            del weak_pool[r["rowid"]]
+        main.extend(sorted(promoted, key=_order_key, reverse=True))
+        main.sort(key=lambda r: _has_scoped_fact(r, scoped), reverse=True)
     main = _collapse_identical_content(main)  # 5
     main = _cap_per_turn(main, limit)  # 6
 
@@ -731,9 +823,11 @@ def hybrid_search(conn, query, cfg=None, session_id=None, since=None, until=None
             weak_rows.append(w)
 
     results = [_public_row(r) for r in main] + [_public_row(r, weak=True) for r in weak_rows]
-    pairs, omitted, incomplete = _build_pairs(conn, results, cfg)  # 8
+    pairs, omitted, incomplete = _build_pairs(conn, results, cfg, since=since, until=until)  # 8
     results, pairs, omitted = _check_visible_values(query, results, pairs, omitted)
     out = {"results": results, "pairs": pairs, "pairs_omitted": omitted}
+    if failed_sources:
+        out["search_failed_sources"] = failed_sources
     if incomplete:
         out["pairs_incomplete"] = True
     return out
@@ -778,9 +872,17 @@ def render_memory_context(query, data, notices=None, dedupe_pairs=False, *, conn
     omitted = (data or {}).get("pairs_omitted") or {}
     strong = [r for r in results if not r.get("weak")]
     weak = [r for r in results if r.get("weak")]
+    reported = (data or {}).get("search_failed_sources")
+    failed_sources = [source for source in SEARCH_SOURCES if source in reported] if isinstance(reported, list) else []
+    all_failed = len(failed_sources) == len(SEARCH_SOURCES) and not results
+    if failed_sources and not all_failed:
+        notices = [*(notices or []), f"Memory search used only the available sources. "
+                   f"Unavailable sources: {', '.join(failed_sources)}."]
     if (data or {}).get("pairs_incomplete") is True:
         notices = [*(notices or []), "Supplementary exchanges could not be displayed in full."]
     out = [f"{HEADER}\nSearch query: {query}\n\n", _notice_lines(notices)]
+    if all_failed:
+        return "".join(out) + "_(memory search unavailable: all search sources failed)_\n"
     n = 0
     shown_top = {}
     if strong:
@@ -793,7 +895,8 @@ def render_memory_context(query, data, notices=None, dedupe_pairs=False, *, conn
             out.append(f"## [{n}] score={r['score']:.4f} saved={_fmt_saved(r['timestamp'])} "
                        f"{r.get('agent_name') or '-'}{_turn_mark(r)}\n{r['content']}\n\n")
     else:
-        out.append(NO_RESULTS + "\n")
+        message = "_No matches from the available search sources._" if failed_sources else NO_RESULTS
+        out.append(message + "\n")
         if (data or {}).get("no_evidence"):
             out.append(NO_EVIDENCE_NOTE + "\n")
         out.append("\n")

@@ -13,7 +13,7 @@ from . import paths
 EXCLUDED_NOTICE = "This turn was excluded from memory (a save refusal or a credential was detected)."
 _REQUEST_SENTENCE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
 _JA_NO_SAVE = re.compile(
-    r"(?:(?:この(?:会話|発言|返答|応答|ターン|やり[と取]り|チャット)|今の話)(?:の|を|は)\s*)?"
+    r"(?:(?:これ|この(?:内容|会話|発言|返答|応答|ターン|やり[と取]り|チャット)|今の話)(?:の|を|は)\s*)?"
     r"(?:(?:保存|記録|記憶)(?:を|は)?\s*(?:しないで(?:ください)?|"
     r"しなくて(?:も)?(?:いい|よい|大丈夫)|禁止|不要|やめて(?:ください)?|止めて(?:ください)?)"
     r"|(?:(?:記憶に|メモリに)残さないで|覚えないで)(?:ください)?)"
