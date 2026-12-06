@@ -67,6 +67,10 @@ def has_secrets(text):
             continue
         if quoted is None and _REFERENCE.fullmatch(value):
             continue
+        # Short words in field descriptions are not credential values.
+        if len(value) < 16 and re.fullmatch(r"[A-Za-z]+", value):
+            if value.islower() or value.isupper() or value.istitle():
+                continue
         if len(value) >= 6 and re.fullmatch(r"[A-Za-z0-9_./+~!@#$%^&*()=:-]+", value):
             return True
     return False

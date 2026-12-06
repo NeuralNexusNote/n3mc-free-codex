@@ -249,6 +249,14 @@ def test_exclusion(text, extra, paths, monkeypatch, capsys):
 
 @pytest.mark.parametrize("text,expected", [
     ("interface LoginForm { email: string; password: string; }", False),
+    ("the password: required field is missing", False),
+    ("api_key: string in the OpenAPI schema", False),
+    ('{"password":"required"}', False),
+    ("password: `REQUIRED`", False),
+    ("password: 'Required'", False),
+    ("password: 'reqUIred'", True),
+    ("password: 'required1'", True),
+    ("password: 'required!'", True),
     ("password = getpass.getpass()", False),
     ("secret = generate_token()", False),
     ("api_key=settings.API_KEY", False),

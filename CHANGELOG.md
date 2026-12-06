@@ -2,6 +2,13 @@
 
 User-visible changes to N3MemoryCore Free for Codex.
 
+## [Unreleased]
+
+- The English and Japanese READMEs now put Requirements and About this project before How It Works. They describe generation effort, give a setup time reference, and compare automatic conversation memory with Markdown notes such as Obsidian.
+- The English and Japanese instructions put any required restart and hook trust at the end of the setup reply and explain how stored records and their versions are handled.
+- Short ordinary words in credential fields are treated as descriptions, including when quoted. The hooks still exclude detected credentials and honor save refusals.
+- Standalone search no longer loads a cross-encoder or uses its separate no-evidence decision. The initial model download is for embeddings.
+
 ## [1.10.0] - 2026-12-02
 
 - The code is rebuilt from the instruction documents (now `N3MemoryCore_v1.10.0_Free_EN.md` and `N3MemoryCore_v1.10.0_Free_JP.md`).
