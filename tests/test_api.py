@@ -78,11 +78,11 @@ class TestSearch:
         assert 0 < row["score"] <= 1
 
 
-@pytest.mark.parametrize(("query", "content"), [
-    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。"),
-    ("Who designed the annex?", "Mira photographed the annex."),
+@pytest.mark.parametrize(("query", "content", "weak"), [
+    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。", True),
+    ("Who designed the annex?", "Mira photographed the annex.", False),
 ])
-def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content):
+def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content, weak):
     config_file = isolate["data"] / "config.json"
     legacy = {
         "server_port": TEST_PORT,
@@ -100,7 +100,7 @@ def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, quer
     assert response.status_code == 200
     result = response.json()
     assert result["results"][0]["content"] == content
-    assert result["results"][0]["weak"] is False
+    assert result["results"][0]["weak"] is weak
     assert "no_evidence" not in result
     assert all(json.loads(config_file.read_text(encoding="utf-8"))[key] == value
                for key, value in legacy.items())
@@ -171,3 +171,81 @@ class TestImport:
 
     def test_import_detail_is_pro(self, client):
         assert client.post("/import").json() == {"detail": "Pro feature"}
+
+
+def test_value_check_only_uses_visible_evidence_from_the_same_turn():
+    def hit(turn, content, weak=False):
+        return {"id": content, "turn_id": turn, "content": content, "weak": weak}
+
+    rows = [hit("wrong", "[user] Is the fee $35?"), hit("right", "[user] Tell me the fee."),
+            hit(None, "Changed the fee schedule."), hit(None, "The fee is $40."),
+            hit("weak", "The fee is $20.", weak=True)]
+    pairs = {"wrong": [rows[0], {"content": "Please check with reception."}],
+             "right": [rows[1], {"content": "It costs $45."}]}
+    ranked, kept, omitted = processor._check_visible_values(
+        "What is the fee?", rows, pairs, {"wrong": 2, "right": 1})
+    assert [r["id"] for r in ranked] == [rows[i]["id"] for i in (1, 3, 0, 2, 4)]
+    assert [r["weak"] for r in ranked] == [False, False, True, True, True]
+    assert list(kept) == ["right"] and omitted == {"right": 1}
+    assert rows[0]["weak"] is False
+
+
+@pytest.mark.parametrize(("query", "content", "weak"), [
+    ("窓口の電話番号は？", "窓口は3階です。", True),
+    ("窓口の電話番号は？", "窓口は 03-1234-5678 です。", False),
+    ("受付のメールアドレスは？", "窓口は desk@example.org です。", False),
+    ("会場の参加費はいくら？", "参加費は無料です。", False),
+    ("What time does the office open?", "The office opens at noon.", False),
+    ("資料館の開館時刻は？", "見学には2時間かかります。", True),
+    ("係員は何人いますか？", "受付に3人います。", False),
+    ("電話番号の変更手順を教えて", "窓口で申請する。", False),
+])
+def test_value_check_keeps_related_rows_but_distinguishes_evidence(query, content, weak):
+    row = {"id": "m", "turn_id": None, "content": content, "weak": False}
+    ranked, _, _ = processor._check_visible_values(query, [row], {}, {})
+    assert ranked[0]["weak"] is weak
+
+
+@pytest.mark.parametrize(("query", "unrelated", "answer"), [
+    ("山猫書店の店長の氏名は？", "山猫書店の定休日は月曜日。別の店の店長は高橋葵です。",
+     "山猫書店の店長は佐々木凛です。"),
+    ("未登録の虹色旅館のチェックイン時刻は？", "業務データは午前2時にバックアップします。",
+     "虹色旅館のチェックインは15:00です。"),
+    ("虹色旅館のチェックイン時刻は？",
+     "虹色旅館の清掃は午前2時です。虹色旅館の清掃は午前2時、チェックインには身分証明書が必要です。",
+     "虹色旅館のチェックインは15:00です。"),
+    ("業務データのバックアップ時刻は？", "業務データは午前2時まで閲覧できます。",
+     "業務データは毎晩午前2時にバックアップします。"),
+    ("Which carrier handles our international sample shipments?",
+     "Project Maple samples must be stored at minus twenty degrees Celsius.",
+     "海外向けのサンプル発送にはDHLを利用します。"),
+    ("Which courier handles our international sample shipments?",
+     "We ship domestic samples via Local Parcel. Do we ship international samples via Local Parcel?",
+     "We ship international samples using Polar Freight."),
+])
+def test_requested_fact_requires_subject_and_attribute_in_visible_statement(query, unrelated, answer):
+    rows = [
+        {"id": key, "turn_id": key, "content": "[claude] " + text, "weak": False}
+        for key, text in [("unrelated", unrelated), ("answer", answer)]
+    ]
+    ranked, _, _ = processor._check_visible_values(query, rows, {}, {})
+    assert [(row["id"], row["weak"]) for row in ranked] == [("answer", False), ("unrelated", True)]
+
+
+@pytest.mark.parametrize(("query", "answer"), [
+    ("What is the cost of switching to WAL mode?", "The cost is mostly write latency in WAL mode."),
+    ("このプロジェクトのリポジトリの名前は？", "このプロジェクトのリポジトリ名は n3mc-free-codex です。"),
+    ("How many members does this struct have?", "The members are declared in the generated struct."),
+    ("What time does the nightly build start failing?", "The nightly build starts failing after packaging."),
+    ("What's the price we pay in latency for synchronous=FULL?", "The price in latency is higher under load."),
+    ("What is the budget for this project?", "The budget is subject to board approval."),
+    ("使用例もお願いします。\n窓口の電話番号は？", "窓口は3階です。"),
+    ("補足" * 80 + "。窓口の電話番号は？", "窓口は3階です。"),
+])
+def test_topic_statement_stays_strong_and_keeps_its_exchange(conn, query, answer):
+    from tests.conftest import add, basis
+
+    add(conn, f"[claude] {answer}", vec=basis(0), turn_id="topic")
+    result = processor.hybrid_search(conn, query, query_vec=basis(0))
+    assert [(r["turn_id"], r["weak"]) for r in result["results"]] == [("topic", False)]
+    assert list(result["pairs"]) == ["topic"]

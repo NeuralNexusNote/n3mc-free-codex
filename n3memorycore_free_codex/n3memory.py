@@ -93,7 +93,9 @@ DEFAULT_CONFIG = {
     "search_result_limit": 20,
     "min_score": 0.2,
     "search_query_max_chars": 2000,
-    "vector_min_cos": 0.85,
+    "vector_min_cos": 0.82,
+    "fts_stopwords": True, "kw_only_min_terms": 3, "top_matches_max": 5,
+    "cross_lang_min_cos": 0.80, "semantic_rescue_min_cos": 0.80, "semantic_rescue_margin": 0.02,
     "relative_min_score_ratio": 0.6,
     "min_results": 3,
     "pair_top_n": 3,
@@ -110,6 +112,16 @@ DEFAULT_CONFIG = {
     "pair_dedupe_enabled": True,
 }
 
+# Settings used to exercise the ranking rules from the generation guide.
+SPEC_SEARCH_SETTINGS = {
+    "vector_min_cos": 0.85,
+    "fts_stopwords": False,
+    "kw_only_min_terms": 0,
+    "top_matches_max": 0,
+    "cross_lang_min_cos": 0,
+    "semantic_rescue_min_cos": 0,
+}
+
 # key -> (kind, low, low_inclusive, high)   kind: "int" (JSON integer only) or "num" (int or float)
 _CONFIG_RANGES = {
     "server_port": ("int", 1, True, 65535),
@@ -123,6 +135,11 @@ _CONFIG_RANGES = {
     "bm25_min_threshold": ("num", 0, True, None),
     "min_score": ("num", 0, True, 1),
     "vector_min_cos": ("num", 0, True, 1),
+    "kw_only_min_terms": ("int", 0, True, None),
+    "top_matches_max": ("int", 0, True, None),
+    "cross_lang_min_cos": ("num", 0, True, 1),
+    "semantic_rescue_min_cos": ("num", 0, True, 1),
+    "semantic_rescue_margin": ("num", 0, True, 1),
     "relative_min_score_ratio": ("num", 0, True, 1),
     "version_sim_threshold": ("num", 0, True, 1),
     "reply_sim_alpha": ("num", 0, True, 1),
@@ -144,6 +161,7 @@ SERVER_LOG_MAX = 1024 * 1024
 AUDIT_ROTATE_BYTES = 50 * 1024 * 1024
 AUDIT_RAW_MAX = 4096
 TURN_FILE_MAX_AGE = 30 * 86400
+TURN_FILE_PRUNE_INTERVAL = 86400
 NOTICE_INTERVAL = 86400
 REPAIR_BATCH = 200
 HOOK_REPAIR_MAX = 20
@@ -620,9 +638,14 @@ def _get(path, timeout=HEALTH_TIMEOUT, port=None):
 def _health(port=None, timeout=HEALTH_TIMEOUT):
     try:
         h = _get("/health", timeout=timeout, port=port)
-        return h if isinstance(h, dict) else None
     except Exception:  # noqa: BLE001
         return None
+    if not isinstance(h, dict):
+        return None
+    root = h.get("root")
+    if "root" in h and (not isinstance(root, str) or not root.strip() or "\0" in root):
+        return {**h, "root": None}
+    return h
 
 
 def _request_shutdown(port=None) -> bool:
@@ -1030,6 +1053,17 @@ def ensure_server(cfg=None) -> bool:
     return _no_health_path(cfg)
 
 
+def _ensure_server_for_save(cfg) -> bool:
+    """Let standalone capture proceed to SQLite when server setup fails."""
+    global _NO_SERVER_REASON
+    try:
+        return ensure_server(cfg)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        _NO_SERVER_REASON = f"could not prepare the local memory server ({type(e).__name__})"
+        _err(f"N3MC: {_NO_SERVER_REASON}; trying direct save")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # DB with corruption handling
 # ---------------------------------------------------------------------------
@@ -1327,9 +1361,13 @@ def run_repair(conn, cfg, max_records=None, errors=None) -> int:
                 set_meta(conn, "fts_bigram", "1")
                 break
             for rowid, content in rows:
-                conn.execute("INSERT INTO memories_fts_bi(rowid, content) VALUES (?, ?)",
-                             (rowid, bigram_text(fts_index_text(content))))
-                count += 1
+                # Recheck under SQLite's write lock in case another repair already inserted it.
+                inserted = conn.execute(
+                    "INSERT INTO memories_fts_bi(rowid, content) SELECT ?, ? "
+                    "WHERE NOT EXISTS (SELECT 1 FROM memories_fts_bi WHERE rowid = ?)",
+                    (rowid, bigram_text(fts_index_text(content)), rowid),
+                )
+                count += inserted.rowcount
             conn.commit()
             if budget is not None:
                 budget -= len(rows)
@@ -1476,7 +1514,11 @@ def cmd_reembed() -> int:
                                 (cursor, REPAIR_BATCH)).fetchall()
             if not rows:
                 break
-            vecs = [embed_passage(content, name=model) for _, content in rows]
+            try:
+                vecs = [embed_passage(content, name=model) for _, content in rows]
+            except Exception as e:  # noqa: BLE001
+                _err(f"N3MC: --reembed: embedding failed after {done} / {total} records ({type(e).__name__}: {e})")
+                return 1
             if conn.in_transaction:
                 conn.commit()
             try:
@@ -1868,7 +1910,7 @@ def _target_post(target, path, body):
 
 
 def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn_id=None,
-                 *, target=None, project=None):
+                 *, target=None, project=None, fallback=True):
     body = {"content": content, "agent_name": agent_name, "session_id": session_id, "turn_id": turn_id}
     if target:
         body["local_id"] = cfg["local_id"]
@@ -1878,13 +1920,16 @@ def _save_record(content, cfg, server_ok, agent_name=None, session_id=None, turn
         try:
             result = _target_post(target, "/buffer", body) if target else _post("/buffer", body)
             status = result.get("status")
-            if status in ("ok", "skipped"):
+            count = result.get("count")
+            if type(count) is int and (status == "ok" and count == 1 or status == "skipped" and count == 0):
                 _clear_notice("save_failed")
                 return status, result.get("reason") if status == "skipped" else None
         except (OSError, ValueError, AttributeError, http.client.HTTPException):
             pass
     if target:
         _err("N3MC: could not save to the verified connected memory server")
+        return "error", None
+    if not fallback:
         return "error", None
     status = _buffer_direct(content, cfg, agent_name=agent_name, session_id=session_id, turn_id=turn_id)
     return status, "exact_duplicate" if status == "skipped" else None
@@ -2020,26 +2065,50 @@ def _prune_audit_receipts(cutoff):
                 pass
 
 
+def _prune_exclusion_markers(cutoff):
+    for marker in pathlib.Path(MEMORY_DIR).glob("skip_*"):
+        if not re.fullmatch(r"skip_[0-9a-f]{64}", marker.name) or marker.is_symlink():
+            continue
+        try:
+            if marker.is_file() and marker.stat().st_mtime < cutoff:
+                marker.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+
+
+def _prune_turn_files(*, force=False):
+    """Prune turn metadata while holding the audit lock."""
+    stamp = pathlib.Path(MEMORY_DIR) / "turn_files_pruned"
+    now = time.time()
+    if not force:
+        try:
+            if 0 <= now - stamp.stat().st_mtime < TURN_FILE_PRUNE_INTERVAL:
+                return
+        except FileNotFoundError:
+            pass
+    cutoff = now - TURN_FILE_MAX_AGE
+    _prune_audit_receipts(cutoff)
+    _prune_exclusion_markers(cutoff)
+    stamp.touch()
+
+
 def cmd_stop():
     with _audit_guard():
         _rotate_audit()
-        cutoff = time.time() - TURN_FILE_MAX_AGE
-        _prune_audit_receipts(cutoff)
-        for marker in pathlib.Path(MEMORY_DIR).glob("skip_*"):
-            try:
-                if re.fullmatch(r"skip_[0-9a-f]{64}", marker.name) and marker.stat().st_mtime < cutoff:
-                    marker.unlink(missing_ok=True)
-            except FileNotFoundError:
-                pass
+        _prune_turn_files(force=True)
     return 0
 
 
 def cmd_init():
-    from .codex_install import register_hooks
+    from .codex_install import HookImportError, register_hooks
     cfg = _load_config()
     if _connected_target(cfg) is None:
         _connect_checked(None).close()
-    path, changed = register_hooks()
+    try:
+        path, changed = register_hooks()
+    except HookImportError as error:
+        _err(f"N3MC: {error}")
+        return 1
     action = "Registered" if changed else "Reusing"
     print(f"{action} UserPromptSubmit and Stop in {path}")
     print("Review and trust both N3MC-Free-Codex memory hooks in Settings → Hooks (CLI: /hooks).")
@@ -2136,7 +2205,7 @@ def cmd_buffer(text, agent_name=None):
         return 0
     cfg = _load_config()
     target = _connected_target(cfg)
-    status, reason = _save_record(text, cfg, False if target else ensure_server(cfg), agent_name,
+    status, reason = _save_record(text, cfg, False if target else _ensure_server_for_save(cfg), agent_name,
                                   os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None, target=target)
     if status == "error":
         return 1
@@ -2156,12 +2225,16 @@ def cmd_search(query, since=None, until=None):
     except ValueError as e:
         _err(str(e))
         return 2
-    cfg = _load_config()
-    query = sanitize_surrogates(query)[:cfg["search_query_max_chars"]]
-    target = _connected_target(cfg)
-    ready = bool(query.strip()) and target is None and ensure_server(cfg)
-    sys.stdout.write(_search_output(query, cfg, ready, os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None,
-                                    since, until, target=target))
+    try:
+        cfg = _load_config()
+        query = sanitize_surrogates(query)[:cfg["search_query_max_chars"]]
+        target = _connected_target(cfg)
+        ready = bool(query.strip()) and target is None and ensure_server(cfg)
+        output = _search_output(query, cfg, ready, os.environ.get("N3MC_FREE_CODEX_SESSION_ID") or None,
+                                since, until, target=target)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        output = render_placeholder(f"_(memory search unavailable: could not complete search ({type(e).__name__}))_", [])
+    sys.stdout.write(output)
     return 0
 
 
@@ -2170,7 +2243,12 @@ def cmd_repair():
     if _connected_target(cfg):
         _err("N3MC: --repair is available in standalone mode only")
         return 1
-    if not ensure_server(cfg) or _FOREIGN_SERVER_ROOT:
+    try:
+        ready = ensure_server(cfg) and _FOREIGN_SERVER_ROOT is None
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
+        _err(f"N3MC: --repair skipped: could not prepare the local memory server ({type(e).__name__})")
+        return 0
+    if not ready:
         _err("N3MC: --repair skipped: the local memory server is unavailable")
         return 0
     try:

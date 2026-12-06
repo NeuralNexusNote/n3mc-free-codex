@@ -5,10 +5,13 @@ import ntpath
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from .paths import python_cmd
 
 EVENT_FLAGS = {"UserPromptSubmit": "--prompt", "Stop": "--stop"}
 MODULE = "n3memorycore_free_codex.codex_entry"
@@ -17,6 +20,10 @@ _OWN_MODULE = re.compile(r"(?<![\w.])(?:n3memorycore_free_codex|n3memorycore)\.c
 _OWN_LAUNCHERS = {"--prompt": "n3mc-free-codex-hook.exe", "--stop": "n3mc-free-codex-stop-hook.exe"}
 LOCK_WAIT_SECONDS = 5
 LOCK_MAX_AGE_SECONDS = 60
+
+
+class HookImportError(OSError):
+    pass
 
 
 def hooks_path():
@@ -92,6 +99,19 @@ def _merge(document, commands):
 
 
 def register_hooks():
+    try:
+        result = subprocess.run(
+            [*python_cmd(isolated=True), "-c", f"import {MODULE}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=60, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        reason = type(error).__name__
+    else:
+        reason = f"exit {result.returncode}" if result.returncode else None
+    if reason:
+        raise HookImportError(f"the isolated Python hook import failed ({reason}); "
+                              "reinstall in a virtual environment or a writable system site-packages directory.")
     path = hooks_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_name(path.name + ".n3mc.lock")

@@ -13,7 +13,7 @@ from . import paths
 EXCLUDED_NOTICE = "This turn was excluded from memory (a save refusal or a credential was detected)."
 _REQUEST_SENTENCE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
 _JA_NO_SAVE = re.compile(
-    r"(?:(?:この(?:会話|発言|返答|応答|ターン|やり[と取]り|チャット)|今の話)(?:の|を|は)\s*)?"
+    r"(?:(?:これ|この(?:内容|会話|発言|返答|応答|ターン|やり[と取]り|チャット)|今の話)(?:の|を|は)\s*)?"
     r"(?:(?:保存|記録|記憶)(?:を|は)?\s*(?:しないで(?:ください)?|"
     r"しなくて(?:も)?(?:いい|よい|大丈夫)|禁止|不要|やめて(?:ください)?|止めて(?:ください)?)"
     r"|(?:(?:記憶に|メモリに)残さないで|覚えないで)(?:ください)?)"
@@ -28,7 +28,7 @@ _EN_NO_SAVE = re.compile(
     r"off the record\b|do not add (?:this|that) to memory(?=\s*(?:[.!?,;]|$)))", re.I)
 _SECRETS = re.compile(
     r"-----BEGIN (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----|"
-    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
+    r"\b(?:sk-(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
     r"AIza[0-9A-Za-z_-]{30,})\b", re.I)
 _BEARER = re.compile(r"\bBearer\s+([A-Za-z0-9._~+/-]{16,}={0,2})", re.I)
@@ -67,6 +67,10 @@ def has_secrets(text):
             continue
         if quoted is None and _REFERENCE.fullmatch(value):
             continue
+        # Short words in field descriptions are not credential values.
+        if len(value) < 16 and re.fullmatch(r"[A-Za-z]+", value):
+            if value.islower() or value.isupper() or value.istitle():
+                continue
         if len(value) >= 6 and re.fullmatch(r"[A-Za-z0-9_./+~!@#$%^&*()=:-]+", value):
             return True
     return False

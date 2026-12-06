@@ -25,14 +25,14 @@ NOTICES_FILE = os.path.join(MEMORY_DIR, "notices.json")
 VEC_MODEL_FILE = os.path.join(MEMORY_DIR, "vec_model.txt")
 
 
-def python_cmd():
+def python_cmd(*, isolated=False):
     """The command that starts a child Python: [sys.executable], plus -P on Python 3.11 and later so
     that the child does not put the current folder on sys.path (see the safe-path block at the top of
     the entry modules). -P is left out when this package itself lives in the current folder (a source
     checkout run in place), because the child could then not find the package."""
     import sys
     cmd = [sys.executable]
-    if sys.flags.isolated:
+    if isolated or sys.flags.isolated:
         return [*cmd, "-I"]
     try:
         cwd = os.path.normcase(os.path.abspath(os.getcwd()))

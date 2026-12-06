@@ -15,7 +15,7 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
 4. Send: "Implement the specification `N3MemoryCore_v1.10.0_Free_EN.md`, complete setup, and run the verification tests."
 5. Review and trust the two hooks Codex registered, in **Settings → Hooks** (CLI: `/hooks`)
 
-If Codex asks you to restart, follow its steps. When you have trusted the hooks, go back to the setup chat and send "I restarted and trusted both hooks." Codex runs the tests, including saving in a new chat and recall from another chat, and reports the results in the **Evidence Report**.
+If Codex asks you to restart, follow its steps. When you have trusted the hooks, go back to the setup chat and send "I trusted both hooks." Codex runs the tests, including saving in a new chat and recall from another chat, and reports the results in the **Evidence Report**.
 
 Memory works from the next chat. The first run
 downloads the search model (about 1.1 GB) once. Details: [Setup](#setup).
@@ -38,6 +38,35 @@ To install from the repository's code instead (bonus), see [Method B: Install th
 >
 > 🇯🇵 **[Click here for the Japanese Documentation (日本語版)](./README_JP.md)**
 > 🛡️ **[Development Philosophy & AI-Native Policy](./PHILOSOPHY.md)**
+
+## Requirements
+
+- **Codex** (required; a local Codex that supports command hooks)
+- **Python 3.10+**
+- **OS**: Windows 11 and Ubuntu. macOS is not supported.
+- **Generation effort (Method A)** — Codex generates and tests the Python code on your PC. The reference source has about 7,400 lines of Python, including tests. The generated line count varies. Generation and testing take time and consume tokens. Check your remaining Codex usage before starting. If you reach the usage limit, resume in the same chat after it resets.
+
+> To check if Python is installed, run `python --version` in your terminal.
+> If missing, Codex will guide you during setup.
+
+## About this project
+
+🛡️ AI-Native Development Policy
+This project prioritizes Instructions over Static Code. Please read our [Development Philosophy](./PHILOSOPHY.md) to understand why you should let AI generate your execution environment.
+
+> I know Java and C#, but Python is completely new to me.
+> The code Claude Code generated — I built it without fully understanding it.
+>
+> But I tested it, refined the specification, rebuilt it,
+> and shipped both Japanese and English versions — Free and Pro.
+>
+> Because if I could do it, so can you.
+>
+> The first draft of the specification was written by Copilot.
+> Claude Code turned it into working code. Gemini reviewed it.
+> Iterated across three AIs — that process is N3MemoryCore.
+
+**Two ways to install**: give the specification to Codex and let it build, set up and verify the system (primary), or install the repository's reference build and run `n3mc-free-codex --init` (bonus). Either way, no manual hook editing; you review and trust the registered hooks. (See [Setup](#setup) below.)
 
 ## How It Works
 
@@ -117,24 +146,20 @@ Codex has instruction files such as `AGENTS.md`. N3MemoryCore **complements them
 - **Fixed information needed every time** (working rules, folder paths) → write it in an instruction file
 - **Conversation context and history** (discussion threads, past decisions) → N3MemoryCore accumulates automatically
 
-## About this project
+### Compared with note-based memory (Obsidian and similar)
 
-🛡️ AI-Native Development Policy
-This project prioritizes Instructions over Static Code. Please read our [Development Philosophy](./PHILOSOPHY.md) to understand why you should let AI generate your execution environment.
+Another way to give Codex a memory is to let it read and write Markdown notes, such as an Obsidian vault. There are many variants; this compares the common form.
 
-> I know Java and C#, but Python is completely new to me.
-> The code Claude Code generated — I built it without fully understanding it.
->
-> But I tested it, refined the specification, rebuilt it,
-> and shipped both Japanese and English versions — Free and Pro.
->
-> Because if I could do it, so can you.
->
-> The first draft of the specification was written by Copilot.
-> Claude Code turned it into working code. Gemini reviewed it.
-> Iterated across three AIs — that process is N3MemoryCore.
+| | Notes (Obsidian and similar) | N3MemoryCore |
+|---|---|---|
+| **Saving** | The AI or you write the notes; things get left out | Hooks automatically record eligible messages and replies |
+| **Recall** | Only when the AI decides to read the notes | Searched and injected automatically on every message |
+| **Search** | Mostly word matching (some plugins add semantic search) | Semantic similarity plus word matching; supports Japanese and English |
+| **What is kept** | Curated summaries that people can read and edit | The original messages and replies, viewed through commands |
+| **Context use** | Low, if short notes are read only when needed | Higher, as matches are injected every turn |
+| **Beyond conversations** | Documents and procedures can be kept too | Conversations only |
 
-**Two ways to install**: give the specification to Codex and let it build, set up and verify the system (primary), or install the repository's reference build and run `n3mc-free-codex --init` (bonus). Either way, no manual hook editing; you review and trust the registered hooks. (See [Setup](#setup) below.)
+**Recommended usage:** curated knowledge and documents people read → notes; the history of your conversations → N3MemoryCore. The two work together.
 
 ## Free or Lite? Which one to use
 
@@ -240,11 +265,12 @@ Implement N3MemoryCore Free for Codex according to N3MemoryCore_v1.10.0_Free_EN.
 
 Codex shows the folder and asks you once to confirm it; then it checks Python and the dependencies, writes the code, installs it and registers the hooks. It stops instead if the folder holds another project's files, so that a project of yours is not overwritten.
 
-5. **Trust the two hooks**: in **Settings → Hooks** (CLI: `/hooks`), review and trust `UserPromptSubmit` and `Stop` labeled `N3MC-Free-Codex memory`. If Codex asks you to restart, follow its steps first. Then send "I restarted and trusted both hooks." in the setup chat.
+5. **Trust the two hooks**: in **Settings → Hooks** (CLI: `/hooks`), review and trust `UserPromptSubmit` and `Stop` labeled `N3MC-Free-Codex memory`. If Codex asks you to restart, follow its steps first. Then send "I trusted both hooks." in the setup chat.
 6. **Check the results**: after you trust the hooks, Codex tests in new chats. Check, in the Evidence Report, the three-turn automatic saving, the recall from another chat and the do-not-save request of §6.1–§6.2, and the §7 test results.
 
 **Generating the code or registering the hooks does not finish setup.** Read on to the Evidence Report with the required checks passed. An item that is not verified still needs to be verified.
 
+For planning, the original Free guide gives about 30 minutes to 1 hour for setup. The time in Codex varies with the environment, model, and hook verification.
 The first model download may take several minutes.
 Memory kicks in from the next chat. The generated code stays in that folder: deleting or moving it later stops the memory.
 
@@ -426,15 +452,6 @@ owner_id  (the data folder ~/.n3mc-free-codex and its owner)
 
 agent_name  (a display label, outside the hierarchy: "codex" for the hooks)
 ```
-
-## Requirements
-
-- **Codex** (required; a local Codex that supports command hooks)
-- **Python 3.10+**
-- **OS**: Windows 11 and Ubuntu. macOS is not supported.
-
-> To check if Python is installed, run `python --version` in your terminal.
-> If missing, Codex will guide you during setup.
 
 ## Extensibility
 

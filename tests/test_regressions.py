@@ -122,11 +122,7 @@ class TestSearchShaping:
         before = hybrid_search(conn, query, cfg, session_id="s", query_vec=basis(0))
         assert len(before["results"]) >= 2
         config = isolate["data"] / "config.json"
-        obsolete = {
-            "fts_stopwords": True, "kw_only_min_terms": 3, "top_matches_max": 1,
-            "top_matches_session_max": 1, "cross_lang_min_cos": 0.5,
-            "semantic_rescue_min_cos": 0.5, "semantic_rescue_margin": 0.0,
-        }
+        obsolete = {"top_matches_session_max": 1}
         config.write_text(json.dumps({**cfg, **obsolete}), encoding="utf-8")
         loaded = n3memory._load_config()
         assert hybrid_search(conn, query, loaded, session_id="s", query_vec=basis(0)) == before
@@ -191,6 +187,26 @@ class TestSearchShaping:
         assert len(rows) == 1 and res["pairs_omitted"] == {t: 1}
         res = hybrid_search(conn, "q", _cfg(min_results=0, pair_max_chars=10))
         assert res["pairs"] == {} and list(res["pairs_omitted"].values()) == [2]
+
+    def test_search_time_bounds_apply_to_supplementary_chunks_and_answer_evidence(self, conn):
+        turn = "exchange"
+        old = "2026-11-01T00:00:00.000000+00:00"
+        current = "2026-11-02T00:00:00.000000+00:00"
+        later = "2026-11-03T00:00:00.000000+00:00"
+        add(conn, "[claude] The budget was $300.", basis(0), ts=old, turn_id=turn)
+        add(conn, "[user] What is the budget?", basis(0), ts=current, turn_id=turn)
+        add(conn, "[claude] The budget was $500.", basis(0), ts=later, turn_id=turn)
+
+        result = hybrid_search(conn, "budget", _cfg(min_results=0), since=current, until=current, query_vec=basis(0))
+        assert [row["content"] for row in result["results"]] == ["[user] What is the budget?"]
+        assert [row["content"] for row in result["pairs"][turn]] == ["[user] What is the budget?"]
+        assert result["pairs_omitted"] == {}
+
+        answer = hybrid_search(conn, "What is the budget?", _cfg(min_results=0),
+                               since=current, until=current, query_vec=basis(0))
+        assert answer["results"]
+        assert all(row["weak"] for row in answer["results"])
+        assert answer["pairs"] == {}
 
     def test_other_session_old_record_survives(self, conn):
         add(conn, "current session, low similarity", vec_with_cos(0.86), session_id="cur")
@@ -302,7 +318,7 @@ class TestWeakMatches:
 
     def test_search_endpoint_flags_weak(self, conn, cfg):
         self._base(conn)
-        n3memory._SERVER_STATE["cfg"] = dict(cfg)
+        n3memory._SERVER_STATE["cfg"] = {**cfg, **n3memory.SPEC_SEARCH_SETTINGS}
         res = n3memory.api_search(n3memory.SearchRequest(query="q"))
         assert [r["weak"] for r in res["results"]] == [False, True, True]
 
@@ -1019,7 +1035,7 @@ class TestDbCorrupt:
         assert n3memory._is_corruption_error(sqlite3.DatabaseError("database disk image is malformed"))
 
 def _cfg(**overrides):
-    return {**n3memory.DEFAULT_CONFIG, **overrides}
+    return {**n3memory.DEFAULT_CONFIG, **n3memory.SPEC_SEARCH_SETTINGS, **overrides}
 
 
 def _stdin(monkeypatch, payload):
@@ -1242,7 +1258,9 @@ class TestSaveFailedNotice:
         monkeypatch.setattr(n3memory, "_connect_checked", locked)
         assert n3memory._save_record("direct record", cfg, False) == ("error", None)
         assert "save_failed" in _notices()
-        monkeypatch.setattr(n3memory, "_post", lambda *args, **kwargs: {"status": status})
+        monkeypatch.setattr(n3memory, "_post", lambda *args, **kwargs: {
+            "status": status, "count": 1 if status == "ok" else 0,
+        })
         assert n3memory._save_record("server record", cfg, True) == (status, None)
         assert "save_failed" not in _notices()
 
@@ -1329,3 +1347,124 @@ def test_failed_supplementary_lookup_keeps_ranked_results_and_other_pairs(conn, 
     assert set(data["pairs"]) == {"available"}
     assert data["pairs_incomplete"] is True
     assert "Supplementary exchanges could not be displayed in full" in render_memory_context("query", data)
+
+
+class TestSearchImprovements:
+    """Search configuration and ranking behavior shared with Free."""
+
+    def _imp(self, **kw):
+        c = dict(n3memory.DEFAULT_CONFIG)
+        c.update(kw)
+        return c
+
+    def test_defaults(self):
+        d = n3memory.DEFAULT_CONFIG
+        assert d["vector_min_cos"] == 0.82 and d["fts_stopwords"] is True and d["kw_only_min_terms"] == 3
+        assert d["top_matches_max"] == 5 and d["cross_lang_min_cos"] == 0.80
+        assert d["semantic_rescue_min_cos"] == 0.80 and d["semantic_rescue_margin"] == 0.02
+
+    def test_stopwords_dropped_from_terms(self):
+        assert database.fts_terms("Who is the CEO of the company?", True) == ["CEO", "company"]
+        assert "the" in database.fts_terms("Who is the CEO of the company?", False)
+        assert database.fts_terms("who is the", True) == ["who", "the"]  # only function words: kept
+        assert database.fts_terms("東京タワーの高さ", True) == database.fts_terms("東京タワーの高さ", False)
+
+    def test_function_words_alone_do_not_match(self, conn):
+        add(conn, "[claude] The release is on Friday and the notes are in the wiki.")
+        c = self._imp(min_results=0)
+        q = "Who is the CEO of the company?"
+        assert hybrid_search(conn, q, c, embed_fn=lambda t: basis(5))["results"] == []
+        off = dict(c, fts_stopwords=False, kw_only_min_terms=0)
+        assert hybrid_search(conn, q, off, embed_fn=lambda t: basis(5))["results"]
+
+    def test_keyword_only_rows_need_enough_terms(self, conn):
+        add(conn, "[claude] zebra crossing near the park")
+        add(conn, "[claude] zebra crossing station lights timing")
+        c = self._imp(relative_min_score_ratio=0, min_score=0)
+        q = "zebra crossing station lights"
+        r = hybrid_search(conn, q, c, embed_fn=lambda t: basis(5))["results"]
+        assert [x["content"] for x in r if not x["weak"]] == ["[claude] zebra crossing station lights timing"]
+        assert any(x["weak"] and "near the park" in x["content"] for x in r)
+        off = hybrid_search(conn, q, dict(c, kw_only_min_terms=0), embed_fn=lambda t: basis(5))["results"]
+        assert len([x for x in off if not x["weak"]]) == 2
+
+    def test_short_question_keyword_rows_reach_top_matches(self, conn):
+        # a question of 1-2 terms: a row holding all of them is a Top match (kw_only_min_terms 3
+        # alone could never be met)
+        add(conn, "[claude] Abraham Lincoln was the 16th president.", turn_id="T1")
+        add(conn, "[user] who was the 16th president?", turn_id="T1")
+        add(conn, "[claude] Lincoln Park is in Chicago, Abraham.", turn_id="T2")
+        add(conn, "[claude] The temperature of Alpha-9 is 21 degrees.", turn_id="T3")
+        c = self._imp(min_results=0, relative_min_score_ratio=0, min_score=0)
+        e5 = lambda t: basis(5)  # noqa: E731
+        for q in ("Lincoln", "Abraham Lincoln"):
+            d = hybrid_search(conn, q, c, embed_fn=e5)
+            strong = [x["content"] for x in d["results"] if not x["weak"]]
+            assert "[claude] Abraham Lincoln was the 16th president." in strong, q
+            assert "T1" in d["pairs"], q
+        d = hybrid_search(conn, "Alpha-9 temperature", c, embed_fn=e5)
+        assert [x["content"] for x in d["results"] if not x["weak"]] ==             ["[claude] The temperature of Alpha-9 is 21 degrees."]
+        # two terms: a row holding only one of them stays out of Top matches
+        add(conn, "[claude] Abraham wrote a letter.", turn_id="T4")
+        d = hybrid_search(conn, "Abraham Lincoln", c, embed_fn=e5)
+        assert "[claude] Abraham wrote a letter." not in [x["content"] for x in d["results"] if not x["weak"]]
+
+    def test_n3mc_words_are_not_counted_as_question_terms(self):
+        terms = (database.fts_terms("Claude Code settings", True), database.bigram_terms("Claude Code settings", True))
+        plain = processor._matched_terms("[user] The printer settings were reset yesterday.", terms)
+        marked = processor._matched_terms("[claude 1/3] The printer settings were reset. [code omitted]", terms)
+        assert plain == marked == 1
+
+    def test_top_matches_max_caps_strong_rows_only(self, conn):
+        for i in range(8):
+            add(conn, f"[claude] record {i}", vec_with_cos(0.95, other=1 + i))
+        r = hybrid_search(conn, "anything", self._imp(top_matches_max=3), embed_fn=lambda t: basis(0))["results"]
+        assert len([x for x in r if not x["weak"]]) == 3
+        r = hybrid_search(conn, "anything", self._imp(top_matches_max=0), embed_fn=lambda t: basis(0))["results"]
+        assert len([x for x in r if not x["weak"]]) == 8
+
+    def test_is_cjk_text(self):
+        assert processor._is_cjk_text("[claude 1/2] ログの保存期間は 3 年です")
+        assert not processor._is_cjk_text("[user] How long are logs kept?")
+        assert not processor._is_cjk_text("The file 設定.json was renamed to config.json in the repository")
+        assert not processor._is_cjk_text("")
+
+    def test_best_other_language_row_is_rescued(self, conn):
+        add(conn, "[claude] The backup runs at 03:30 every night.", vec_with_cos(0.81, other=1))
+        add(conn, "[claude] The staging host moved last week.", vec_with_cos(0.80, other=2))
+        add(conn, "[claude] ログは 3 年残します。", vec_with_cos(0.81, other=3))
+        c = self._imp(min_results=0)
+        q = "バックアップは何時に動く？"
+        e0 = lambda t: basis(0)  # noqa: E731
+        got = [x["content"] for x in hybrid_search(conn, q, c, embed_fn=e0)["results"]]
+        assert got == ["[claude] The backup runs at 03:30 every night."]  # only the best, only the other script
+        assert hybrid_search(conn, q, dict(c, cross_lang_min_cos=0), embed_fn=e0)["results"] == []
+        assert hybrid_search(conn, q, dict(c, cross_lang_min_cos=0.82), embed_fn=e0)["results"] == []
+
+    def test_clear_leader_below_the_floor_is_rescued(self, conn):
+        e0 = lambda t: basis(0)  # noqa: E731
+        add(conn, "[claude] the answer", vec_with_cos(0.815, other=1), turn_id="T1")
+        add(conn, "[claude] something else", vec_with_cos(0.79, other=2), turn_id="T2")
+        c = self._imp(min_results=0)
+        got = [x["content"] for x in hybrid_search(conn, "q", c, embed_fn=e0)["results"]]
+        assert got == ["[claude] the answer"]
+        assert hybrid_search(conn, "q", dict(c, semantic_rescue_min_cos=0), embed_fn=e0)["results"] == []
+
+    def test_no_rescue_when_the_nearest_lie_close_together(self, conn):
+        e0 = lambda t: basis(0)  # noqa: E731
+        add(conn, "[claude] one", vec_with_cos(0.815, other=1), turn_id="T1")
+        add(conn, "[claude] two", vec_with_cos(0.805, other=2), turn_id="T2")
+        add(conn, "[user] same turn as one", vec_with_cos(0.81, other=3), turn_id="T1")
+        assert hybrid_search(conn, "q", self._imp(min_results=0), embed_fn=e0)["results"] == []
+
+    def test_new_keys_are_type_checked(self, isolate):
+        n3memory._load_config()
+        with open(n3memory.CONFIG_FILE, encoding="utf-8") as f:
+            cfg = json.load(f)
+        cfg.update({"fts_stopwords": "yes", "kw_only_min_terms": -1, "top_matches_max": 2.5,
+                    "cross_lang_min_cos": 1.5})
+        with open(n3memory.CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        out = n3memory._load_config()
+        assert out["fts_stopwords"] is True and out["kw_only_min_terms"] == 3
+        assert out["top_matches_max"] == 5 and out["cross_lang_min_cos"] == 0.80
