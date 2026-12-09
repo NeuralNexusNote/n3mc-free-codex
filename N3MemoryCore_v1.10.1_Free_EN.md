@@ -1440,6 +1440,12 @@ Use a disposable data root selected by `N3MC_FREE_CODEX_HOME` and preserve the o
    n3mc-free-codex --list --format jsonl | Select-String -SimpleMatch -Pattern 'Save test 1','Amber Penguin Q47','Save test 2','Mist582','Save test 3','Test Complete R39'
    ```
 
+   Use `--list --format jsonl` to inspect content. To check `session_id` and `turn_id`, run this read-only command with the actual test database path. In connected mode, use the verified target test database.
+
+   ```sh
+   python -c "import sqlite3,sys; from pathlib import Path; db=sqlite3.connect(Path(sys.argv[1]).resolve().as_uri()+'?mode=ro',uri=True); print(*db.execute('SELECT session_id, turn_id, agent_name, content FROM memories ORDER BY rowid'), sep='\n'); db.close()" "<test-data>/.memory/n3memory.db"
+   ```
+
    **Pass** when each of the three turns has one input (`[user]`) and one reply (`[claude]`), both with `agent_name: codex` and the same `turn_id`. All three pairs share one `session_id` and have different turn IDs. To inspect a pair together, run `n3mc-free-codex --show-turn TURN_ID` with the actual ID. Keep manual `--buffer` saves out of this test.
 
 ### 6.2 Check retrieval from a new chat and the do-not-save request (post-restart check)

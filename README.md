@@ -34,13 +34,13 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
 2. Put the specification `N3MemoryCore_v1.10.1_Free_EN.md` into it (put nothing else in it)
 3. **Open that folder as a workspace in Codex**.
 4. Send: "Please implement N3MemoryCore according to the specification `N3MemoryCore_v1.10.1_Free_EN.md`."
-5. When it is done, restart Codex (closing the window may not be enough; see [Restart Codex](#4-restart-codex))
+5. When it is done, restart Codex (closing the window may not be enough; see [Restart Codex](#4-review-and-trust-the-hooks))
 
 After the restart, open the same session and send "I restarted". Codex checks that memory works and tells you what to do next.
 
 Memory works from the next session. The first run
 downloads the search model (about 1.1 GB) once. Details: [Setup](#setup).
-To install from PyPI instead (bonus), see [Method B: Install the package (bonus)](#method-b-install-the-package-bonus).
+To install from PyPI instead (bonus), see [Method B: Install the package (bonus)](#method-b-install-the-reference-build-bonus).
 
 > **⚠️ Before you use it**
 >
@@ -347,6 +347,8 @@ n3mc-free-codex --list --format jsonl
 ```
 
 All three turns should have a record with a `[user]` prefix (your message) and one with a `[claude]` prefix (Codex's response). The `turn_id` is the same within each pair and differs from turn to turn. `agent_name` is `codex`, and the records of one chat share one `session_id`. Do not use manual `--buffer` calls in place of this.
+
+`--list --format jsonl` shows the content and `agent_name`. To verify `turn_id` and `session_id`, open the test DB read-only as described in §6.1 of the specification.
 
 Also check that another chat recalls the answer when the question does not contain it, that an input you asked not to save and its reply are not recorded, and the §7 test results. When you connect to an original Free/Pro, check in the target's DB. If something is wrong, jump to **Troubleshooting** below.
 

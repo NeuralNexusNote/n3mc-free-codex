@@ -1432,6 +1432,12 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
    n3mc-free-codex --list --format jsonl | Select-String -SimpleMatch -Pattern '保存テスト1','琥珀のペンギンQ47','保存テスト2','ミスト582','保存テスト3','テスト完了R39'
    ```
 
+   `--list --format jsonl` は本文の確認に使う。`session_id` と `turn_id` は、実際のテスト DB の場所を指定して次の読み取り専用コマンドで確認する。接続運用では、確認済みの接続先テスト DB を指定する。
+
+   ```sh
+   python -c "import sqlite3,sys; from pathlib import Path; db=sqlite3.connect(Path(sys.argv[1]).resolve().as_uri()+'?mode=ro',uri=True); print(*db.execute('SELECT session_id, turn_id, agent_name, content FROM memories ORDER BY rowid'), sep='\n'); db.close()" "<test-data>/.memory/n3memory.db"
+   ```
+
    **合格条件**は、3 ターンそれぞれに `agent_name: codex` の入力 `[user]` と応答 `[claude]` が 1 件ずつあり、各組の `turn_id` が一致することです。3 組の `session_id` は同じで、`turn_id` はターンごとに異なります。`n3mc-free-codex --show-turn TURN_ID` の `TURN_ID` を実際の値に置き換えると、その入力と応答をまとめて確認できます。テスト中は手動保存の `--buffer` を使わないでください。
 
 ### 6.2 別チャットからの取り出しと保存しない指定を確認する（再起動後の確認）
