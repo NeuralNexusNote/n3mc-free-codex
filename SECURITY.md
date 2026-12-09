@@ -1,19 +1,62 @@
-# Security policy
+# Security Policy
 
 [日本語](#セキュリティポリシー)
 
+## Supported versions
+
+Only the latest release is looked at. Older versions do not receive fixes.
+
 ## Reporting a vulnerability
 
-If GitHub's private vulnerability reporting is available for this repository, use **Security → Report a vulnerability**. Do not put credentials, memory database contents, or a working exploit in a public issue. Include the affected version, steps to reproduce, and potential impact in the private report.
+Please report a vulnerability **privately** through GitHub:
+open the **Security** tab of this repository and choose
+**Report a vulnerability** (GitHub's private vulnerability reporting).
 
-This project is supplied as is by an individual developer. A response time or fix is not guaranteed. The policy covers this repository's Codex code and instruction documents. Report problems in Codex, Python dependencies, or embedding models to their maintainers.
+Please do **not** open a public issue for a vulnerability.
+
+A useful report includes the version, the steps to reproduce it, and what
+an attacker could do with it.
+
+## What to expect
+
+N3MemoryCore is provided **as is**, without support or warranty, by an
+individual developer. Reports are read, but there is **no promised time** for a
+reply or a fix. Serious problems are fixed in a later release where possible.
+
+## Scope
+
+This policy covers the code and the specification in this repository only.
+Problems in other software (for example Python packages, the embedding model or
+Codex) should be reported to the project that maintains it.
 
 ---
 
 # セキュリティポリシー
 
+[English](#security-policy)
+
+## 対象の版
+
+最新のリリースだけを見ます。古い版は修正しません。
+
 ## 脆弱性の報告
 
-このリポジトリでGitHubの非公開の脆弱性報告が利用できる場合は、**Security → Report a vulnerability** から報告してください。認証情報、記憶DBの内容、攻撃手順を公開Issueに書かないでください。非公開の報告には、影響する版、再現手順、想定される影響を記載してください。
+脆弱性は、GitHub から**非公開で**報告してください。
+このリポジトリの **Security** タブを開き、**Report a vulnerability** を選びます
+(GitHub の非公開の脆弱性報告)。
 
-本プロジェクトは個人開発者が現状のまま提供します。報告の確認、返信や修正の時期は保証できません。対象はこのリポジトリのCodex用コードと指示書です。Codex、Pythonの依存パッケージ、埋め込みモデルの問題は、それぞれの提供元へ報告してください。
+脆弱性については、公開の Issue を作らないでください。
+
+報告には、版、再現の手順、攻撃者が何をできるかを書いてもらえると助かります。
+
+## 対応について
+
+N3MemoryCore は、個人の開発者が**現状のまま**、サポートや保証なしで提供して
+います。報告は読みますが、返事や修正の**時期は約束しません**。重大な問題は、
+できる範囲で後のリリースで直します。
+
+## 範囲
+
+このポリシーの対象は、このリポジトリのコードと指示書だけです。ほかのソフトウェア
+(Python のパッケージ、埋め込みモデル、Codex など)の問題は、それぞれを
+管理しているプロジェクトに報告してください。

@@ -1,50 +1,64 @@
-# N3MemoryCore Free for Codex (n3mc-free-codex) v1.10.0
+# N3MemoryCore Free (n3mc-free-codex) v1.10.1
 
 **Give Codex a memory that does not fade — free, on your own PC.**
 
-In a new chat or another project, you explain an earlier decision and its reasons all over again.
-N3MemoryCore saves your messages and Codex's replies in a file on your own PC, and brings
-the related ones back the next time you talk about the same thing. You do not
-have to say "remember this", and Codex does not have to call a search tool:
-the two hooks you trusted do both on every turn.
-Of the AI's memory, N3MC covers the **conversation history** layer (what was said, when, and in which conversation). It does not cover the rules that are always loaded, such as `AGENTS.md`, or connections to external tools.
+n3mc-free-codex is a free conversation memory for **people who use Codex**. It saves every message and reply in a file on your own PC (SQLite), and brings the related ones back the next time you talk about the same thing.
 
-1. In File Explorer, create an empty folder
-2. Put the specification `N3MemoryCore_v1.10.0_Free_EN.md` into it (put nothing else in it)
-3. In Codex, open that folder as a local workspace
-4. Send: "Implement the specification `N3MemoryCore_v1.10.0_Free_EN.md`, complete setup, and run the verification tests."
-5. Review and trust the two hooks Codex registered, in **Settings → Hooks** (CLI: `/hooks`)
+- **Hooks save and search on every turn.** You do not have to say "remember this", and Codex does not have to call a search tool.
+- **Free, with the specification and the code public (Apache License 2.0).** Memories have no time limit.
+- **The memory stays on your own PC.** There is no N3MC account and no N3MC cloud service.
 
-If Codex asks you to restart, follow its steps. When you have trusted the hooks, go back to the setup chat and send "I trusted both hooks." Codex runs the tests, including saving in a new chat and recall from another chat, and reports the results in the **Evidence Report**.
-
-Memory works from the next chat. The first run
-downloads the search model (about 1.1 GB) once. Details: [Setup](#setup).
-To install from the repository's code instead (bonus), see [Method B: Install the reference build (bonus)](#method-b-install-the-reference-build-bonus).
-
-**If this is your first time:** when setup is done, start a new chat in the same project and say "We chose blue for the prototype cover." Open one more new chat and ask "Which color did we choose for the prototype cover?", then check the answer and the recalled record. The generated code and `tests/` are also used when you upgrade to Pro later.
-
-> **⚠️ Disclaimer**
->
-> - **No support, no claims**: This project is provided as-is with no support. Questions, bug reports, and feature requests are not guaranteed a response. Use entirely at your own discretion.
-> - **Use at your own risk**: This system runs on AI-generated code. The author is not responsible for any data changes or issues caused by its use.
-> - **Backup first**: Always back up your current environment before running this on important projects.
-
-> **⚠️ How long memories are kept, and data size**
->
-> - **Memories are not deleted.** Free has no feature that deletes old records.
-> - **More data makes it slower.** The more records there are, the longer a search takes.
+Of the AI's memory, N3MC covers the **conversation history** layer (what was said, when, and in which conversation). It does not cover the rules that are always loaded, such as AGENTS.md, or connections to external tools.
 
 > A NeuralNexusNote™ product
 >
 > 🇯🇵 **[Click here for the Japanese Documentation (日本語版)](./README_JP.md)**
 > 🛡️ **[Development Philosophy & AI-Native Policy](./PHILOSOPHY.md)**
 
+## Check before you use it
+
+| Item | What it is |
+|---|---|
+| Who it is for | People who use Codex, and anyone new to N3MemoryCore |
+| What you get | The **specification** in Japanese and English, and the code of the reference build (this repository, and `n3memorycore-free-codex` on PyPI). Free of charge |
+| What you do | Give the specification to Codex and let it generate the code (primary; about 30 minutes to 1 hour). Installing from PyPI is also possible (bonus) |
+| What it costs | The AI service (your Codex plan). Generating from the specification consumes a lot of usage (tokens) (see [Requirements](#requirements)) |
+| Not included | Support, any guarantee of operation |
+| Where the memory lives | `~/.n3mc-free-codex/` on your PC. Recalled memories are sent to OpenAI with that turn's message ([details](#your-memory-stays-on-your-pc)) |
+| Not a fit when | You want to use it from applications other than Codex. You want to delete records (Free has no delete feature). You want the same memory on two PCs. You want search to stay fast as records grow. See [Free or Lite?](#free-or-lite-which-one-to-use) and [Free vs Pro](#free-vs-pro) |
+| License | Apache License 2.0 ([LICENSE](./LICENSE)) |
+
+## The shortest way to start
+
+1. In File Explorer, create an empty folder
+2. Put the specification `N3MemoryCore_v1.10.1_Free_EN.md` into it (put nothing else in it)
+3. **Open that folder as a workspace in Codex**.
+4. Send: "Please implement N3MemoryCore according to the specification `N3MemoryCore_v1.10.1_Free_EN.md`."
+5. When it is done, restart Codex (closing the window may not be enough; see [Restart Codex](#4-restart-codex))
+
+After the restart, open the same session and send "I restarted". Codex checks that memory works and tells you what to do next.
+
+Memory works from the next session. The first run
+downloads the search model (about 1.1 GB) once. Details: [Setup](#setup).
+To install from PyPI instead (bonus), see [Method B: Install the package (bonus)](#method-b-install-the-package-bonus).
+
+> **⚠️ Before you use it**
+>
+> - **No support, no claims**: this project comes without support. Questions, bug reports and feature requests are not guaranteed an answer. Use it at your own risk.
+> - **Your own risk**: the system runs on code generated by AI. To the extent permitted by law, the author is not liable for data changes or faults caused by installing it.
+> - **Backups**: always back up your current environment before running this on important projects.
+
+> **⚠️ How long memories are kept, and data size**
+>
+> - **Memories are not deleted.** Free has no feature that deletes old records.
+> - **More data makes it slower.** The more records there are, the longer a search takes.
+
 ## Requirements
 
-- **Codex** (required; a local Codex that supports command hooks)
+- **Codex** (required)
 - **Python 3.10+**
-- **OS**: Windows 11 and Ubuntu. macOS is not supported.
-- **Generation effort (Method A)** — Codex generates and tests the Python code on your PC. The reference source has about 7,400 lines of Python, including tests. The generated line count varies. Generation and testing take time and consume tokens. Check your remaining Codex usage before starting. If you reach the usage limit, resume in the same chat after it resets.
+- **OS**: Windows 11 and Ubuntu (tested). macOS is not supported.
+- **Generation effort (Method A)** — Codex writes the code on your PC from the specification: about 9,000 lines of Python, tests included (an example generated in our development environment; the count varies a little from run to run). Generating and testing that much code takes time and consumes a lot of usage (tokens). Your Codex usage limit is shared with the chat, so check how much is left before you start.
 
 > To check if Python is installed, run `python --version` in your terminal.
 > If missing, Codex will guide you during setup.
@@ -55,7 +69,7 @@ To install from the repository's code instead (bonus), see [Method B: Install th
 This project prioritizes Instructions over Static Code. Please read our [Development Philosophy](./PHILOSOPHY.md) to understand why you should let AI generate your execution environment.
 
 > I know Java and C#, but Python is completely new to me.
-> The code Claude Code generated — I built it without fully understanding it.
+> The code Codex generated — I built it without fully understanding it.
 >
 > But I tested it, refined the specification, rebuilt it,
 > and shipped both Japanese and English versions — Free and Pro.
@@ -63,10 +77,24 @@ This project prioritizes Instructions over Static Code. Please read our [Develop
 > Because if I could do it, so can you.
 >
 > The first draft of the specification was written by Copilot.
-> Claude Code turned it into working code. Gemini reviewed it.
+> Codex turned it into working code. Gemini reviewed it.
 > Iterated across three AIs — that process is N3MemoryCore.
 
-**Two ways to install**: give the specification to Codex and let it build, set up and verify the system (primary), or install the repository's reference build and run `n3mc-free-codex --init` (bonus). Either way, no manual hook editing; you review and trust the registered hooks. (See [Setup](#setup) below.)
+**Two ways to install**: give the specification to Codex and let it build the system (primary), or `pip install` the reference build and run `n3mc-free-codex --init` (bonus). Either way, no manual hook editing. (See [Setup](#setup) below.)
+
+## Choosing among the N3MemoryCore products
+
+| Product | Best for | Where the memory lives, and how it is provided |
+|---|---|---|
+| [`n3mc-free-codex`](https://github.com/NeuralNexusNote/n3mc-free-codex) (N3MC Free) | Giving Codex a memory that does not fade. Start here if you are new | Your own PC (SQLite). Free and public (Apache License 2.0) |
+| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite) (N3MC MCP Lite) | A working memory that clears itself after 7 days, shared by Codex and MCP applications such as the Codex desktop app | A Redis Stack that you run. Free and public (Apache License 2.0) |
+| `n3mc-pro` (N3MC Pro) | Long use across many projects: recalls the current project first, stays fast as records grow, and starts from where you stopped | Your own PC (SQLite). Paid, one person |
+| `n3mcmcp-pro` (N3MC MCP Pro) | Using the N3MC Pro memory from the Codex desktop app as well | Your own PC (SQLite). Paid, one person |
+| `n3mc-pro-pg` (PostgreSQL, personal) | Keeping the memory of several PCs and your own AI agents on one server of your own, separated by use | Your own server (PostgreSQL). Paid, one person |
+| `n3mc-pro-pg-team` (PostgreSQL, organization) | A team inside one company: each member's private memory is kept apart from what the team shares | A server in the company (PostgreSQL). Paid, one legal entity |
+| `n3mcmcp-pro-pg-team` (PostgreSQL, organization + MCP) | The organization edition above, also used from the Codex desktop app | A server in the company (PostgreSQL). Paid, one legal entity |
+
+What the paid products sell is the specification and its documents. The purchaser's Codex writes the code from the specification. See the sales page for prices.
 
 ## How It Works
 
@@ -75,24 +103,20 @@ User's message
     │
     ▼
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│ 1. Semantic   │────▶│  2. Auto-save │────▶│ 3. Context    │
-│    search     │     │  Save this    │     │    injection   │
-│  Find related │     │  message      │     │  Feed to       │
-│  memories     │     │  to DB        │     │  Codex         │
+│  1. Auto-save │────▶│ 2. Semantic   │────▶│ 3. Context    │
+│  Save last    │     │    search     │     │    injection   │
+│  response     │     │  Find related │     │  Feed to       │
+│  to DB        │     │  memories     │     │  Codex        │
 └──────────────┘     └──────────────┘     └──────────────┘
                                                  │
                                                  ▼
                                           Codex responds
                                           with full context
-                                                 │
-                                                 ▼
-                                          Stop hook saves
-                                          the reply to DB
 ```
 
 Powered by Codex's hook system. Everything happens automatically — no user action required.
 
-- **What is saved** — the messages you send and the replies of Codex, as written; a long text is saved in parts. A fenced code block is saved as `[code omitted]`: N3MC remembers what was said and decided, and the code is in your project's files. A turn you asked not to save, and input judged to contain a secret (a key, a token, …), are not saved.
+- **What is saved** — every message you send and every reply of Codex, as written (except a turn in which you asked not to save, and a turn that contains a secret-looking value such as an API key). A fenced code block is saved as `[code omitted]`: N3MC remembers what was said and decided, and the code is in your project's files. Input that Codex itself injects (task notifications, agent messages, system reminders) is not saved.
 - **What is recalled** — with every message, the hook searches the memory and adds the related records to Codex's context, before Codex reads your message.
 
 ### Three scenes
@@ -105,7 +129,7 @@ Powered by Codex's hook system. Everything happens automatically — no user act
 
 ### What Codex receives
 
-This is an example of the block the hook adds. Here, records that Claude Code saved on a connected server are recalled: the name of the agent that wrote a record (`claude-code`) is kept as it is. The reply label is part of the storage format, so Codex's replies carry `[claude]` too.
+This is the block the hook added for the Wednesday question. It was captured from a real run of the hooks (a temporary data folder; the second session was started in a different folder from the first).
 
 ```text
 # Recalled Memory Context
@@ -115,12 +139,12 @@ Search query: Which database did we decide to use for the website, and why?
 
 _If several versions of the same content appear, the one with the newest `saved` time is the current one._
 
-## [1] score=0.5283 saved=2026-11-22 15:58 (UTC+0900) claude-code
+## [1] score=0.5283 saved=2026-11-22 15:58 (UTC+0900) codex
 [user] Let's use PostgreSQL for the website's database. Several people will edit at the same time, and SQLite locks the whole file on every write.
 
 ## Possibly related (weak matches — may be unrelated)
 
-## [2] score=0.3339 saved=2026-11-22 15:58 (UTC+0900) claude-code
+## [2] score=0.3339 saved=2026-11-22 15:58 (UTC+0900) codex
 [claude] Agreed, PostgreSQL it is. The reason, for the record: several editors at the same time, and SQLite allows one writer at a time. Next step: write the schema for the articles table.
 
 ## Previous matching Q-A exchanges (supplementary context)
@@ -130,7 +154,7 @@ _If several versions of the same content appear, the one with the newest `saved`
 [claude] Agreed, PostgreSQL it is. The reason, for the record: several editors at the same time, and SQLite allows one writer at a time. Next step: write the schema for the articles table.
 ```
 
-`Top matches` are the records that passed the relevance floors. `Possibly related` are the closest of the records that did not. The last part shows the whole exchange a top match belongs to.
+`Top matches` are the records that passed the relevance floors. When few records pass, the closest of the records that did not are added under `Possibly related`. The last part shows the whole exchange a top match belongs to.
 
 ### Relationship with instructions such as AGENTS.md
 
@@ -152,9 +176,9 @@ Another way to give Codex a memory is to let it read and write Markdown notes, s
 
 | | Notes (Obsidian and similar) | N3MemoryCore |
 |---|---|---|
-| **Saving** | The AI or you write the notes; things get left out | Hooks automatically record eligible messages and replies |
+| **Saving** | The AI or you write the notes; things get left out | Hooks save every message in full, automatically |
 | **Recall** | Only when the AI decides to read the notes | Searched and injected automatically on every message |
-| **Search** | Mostly word matching (some plugins add semantic search) | Semantic similarity plus word matching; supports Japanese and English |
+| **Search** | Mostly word matching (some plugins add semantic search) | Semantic similarity plus word matching; finds matches across Japanese and English |
 | **What is kept** | Curated summaries that people can read and edit | The original messages and replies, viewed through commands |
 | **Context use** | Low, if short notes are read only when needed | Higher, as matches are injected every turn |
 | **Beyond conversations** | Documents and procedures can be kept too | Conversations only |
@@ -163,25 +187,25 @@ Another way to give Codex a memory is to let it read and write Markdown notes, s
 
 ## Free or Lite? Which one to use
 
-There are two free N3MemoryCore builds, Free and MCP Lite. This README is for **Free for Codex** (this repository).
+There are two free N3MemoryCore builds. **If this is your first time, start with Free (this repository).**
 
-| | **N3MC Free for Codex** (this repository) | **[N3MC MCP Lite](https://github.com/NeuralNexusNote/n3mcmcp-lite)** |
+| | **N3MC Free** (this repository) | **[N3MC MCP Lite](https://github.com/NeuralNexusNote/n3mcmcp-lite)** |
 |---|---|---|
-| Works with | Codex only | Claude Code (hooks), and the Claude desktop app and other MCP clients (MCP) |
-| What gets saved | Messages and replies, automatically (hooks), except a turn you asked not to save and secrets | In Claude Code, every message and reply (hooks); in other applications, what the AI decides to save (`save_memory`) |
+| Works with | Codex only | Codex (hooks), and the Codex desktop app and other MCP clients (MCP) |
+| What gets saved | Every message and reply, automatically (hooks) | In Codex, every message and reply (hooks); in other applications, what the AI decides to save (`save_memory`) |
 | How long it is kept | No expiry | 7 days, then deleted automatically |
 | What you need | Python 3.10+ | Python 3.10+ and Docker (Redis Stack) |
-| Setup | Codex generates and configures it from the Codex specification | Use the Lite specification and configuration for your application |
-| Good for | Long-term memory for Codex | Users who can run Docker; short-lived working memory for a project, used from MCP clients |
+| Setup | Give the specification to Codex and let it generate the code (primary). `pip install n3memorycore-free-codex` and `n3mc-free-codex --init` also work | Start Redis Stack, then give the specification to Codex and let it generate the code (primary). `pip install n3memorycore-mcp-lite` and `n3mc-lite --init` also work; other applications register the MCP entry |
+| Good for | Beginners; long-term memory for Codex | Users who can run Docker; short-lived working memory for a project, shared with the Codex desktop app |
 
-- **Choose Free for Codex** if you use Codex and want to keep your conversations for a long time. Everyday saving and search need neither an MCP connection nor Docker.
-- **Choose Lite** if you also use MCP clients, or you want memory that forgets by itself after a short project, and you are comfortable starting Docker. Check the supported applications and required software on the Lite side.
+- **Choose Free** if you use Codex and want it to remember your conversations without extra software.
+- **Choose Lite** if you also use the Codex desktop app or another MCP client (Cursor, …), or you want memory that forgets by itself after a short project, and you are comfortable starting Docker.
 
-**Free for Codex is not the right tool if:**
+**Free is not the right tool if:**
 
-- you want to use it as an MCP tool from an application other than Codex — Free for Codex works through Codex's hooks only (see Lite above);
+- you use an application other than Codex — Free works through Codex's hooks only (see Lite above);
 - you want old records removed for you, or want to delete single records — Free has no delete command (see [Free vs Pro](#free-vs-pro));
-- you want the same memory on two PCs — Free for Codex does not synchronize.
+- you want the same memory on two PCs — Free keeps one file on one PC and does not synchronize it (the Pro editions have commands that bring the memories of your own PCs together through files).
 
 ---
 
@@ -189,13 +213,13 @@ There are two free N3MemoryCore builds, Free and MCP Lite. This README is for **
 
 | You want to… | N3MemoryCore… | How |
 |---|---|---|
-| Stop explaining the same thing again | saves messages and replies, and recalls the related ones on every turn | Codex hooks (`UserPromptSubmit`, `Stop`). No tool call, no manual step |
+| Stop explaining the same thing again | saves every message and reply, and recalls the related ones on every turn | Codex hooks (`UserPromptSubmit`, `Stop`). No tool call, no manual step |
 | Find things in your own words | finds a past conversation even when the exact words differ | Vector search with `intfloat/multilingual-e5-base` (Japanese, English, Chinese, Korean and ~100 other languages) plus keyword search |
 | Pick up tomorrow where you left off | keeps the memory across sessions and across project folders | One database for every folder; the conversation you are in is ranked first |
 | Keep your data at home | stores the memory in a file on your own PC, not in any cloud service | SQLite. Only the memories recalled for a turn are sent to Codex, together with your message ([details](#your-memory-stays-on-your-pc)) |
-| Spend fewer tokens | does the search with local embeddings (zero Codex tokens) and injects only the related records | The recalled block is capped (`top_matches_max`, `min_results`) |
+| Spend fewer tokens | does the search with local embeddings (zero Codex tokens) and injects only the related records | What is injected is mainly the records that passed the relevance floors |
 | Let several agents share one memory | keeps who wrote each record | `agent_name`, `local_id`. Ranking each agent's own memories first is a Pro feature |
-| Share the memory of a Free/Pro you already have | saves to, and searches, the Free/Pro server running on the same PC | Set the target's data folder and port (see "Connect to an original Free or Pro server" below) |
+| Move up later | builds a database that Pro can take over | Databases built from the same specification are compatible; Pro reads Free's with `n3mc-pro --migrate-from-free` |
 
 To use another embedding model, set it in `config.json` and run `n3mc-free-codex --reembed`; the model must produce 768-dimension vectors.
 
@@ -203,8 +227,8 @@ To use another embedding model, set it in `config.json` and run `n3mc-free-codex
 
 An AI that remembers you is convenient, but it is natural to ask where those memories are kept. N3MemoryCore keeps them in one place you control: a folder on your own PC.
 
-- **One local file** — In standalone use, every memory is stored in a single SQLite file, `~/.n3mc-free-codex/.memory/n3memory.db`. There is no N3MC account and no N3MC cloud service. To move it, set `N3MC_FREE_CODEX_HOME` (see [Optional: change where data lives](#optional-change-where-data-lives)).
-- **The raw input is kept next to it** — `~/.n3mc-free-codex/.memory/audit.log` holds the raw text the hooks received (your messages and Codex's replies, code blocks included). A turn you asked not to save, and input judged to contain a secret, are not kept. It is rotated at 50 MB, and `n3mc-free-codex --list` does not show it. Treat it as private data, like the database.
+- **One local file** — Every memory is stored in a single SQLite file, `~/.n3mc-free-codex/.memory/n3memory.db`. There is no N3MC account and no N3MC cloud service. To move it, set `N3MC_FREE_CODEX_HOME` (see [Optional: change where data lives](#optional-change-where-data-lives)).
+- **The raw input is kept next to it** — `~/.n3mc-free-codex/.memory/audit.log` holds the raw text of every hook call (your messages and Codex's replies, code blocks included). It is rotated at 50 MB, and `n3mc-free-codex --list` does not show it. Treat it as private data, like the database.
 - **Search runs on your PC** — The embedding model and the search run locally. N3MC's server listens only on `127.0.0.1` and rejects requests for any other host name, so other machines on your network cannot reach it.
 - **No telemetry** — N3MC sends no usage data anywhere. The code is open, so you can check this yourself.
 - **You can see and remove everything** — `n3mc-free-codex --list` shows what is stored. Deleting `~/.n3mc-free-codex/` removes all of it (see [Uninstall](#uninstall)). Backing up is one command that saves two files (see [Backup and restore](#backup-and-restore)).
@@ -214,14 +238,12 @@ What does go over the network:
 - **The embedding model download** — On the first search, `intfloat/multilingual-e5-base` (about 1.1 GB) is downloaded from Hugging Face. After that, the Hugging Face library may still check for model updates when the model loads; set `HF_HUB_OFFLINE=1` to stop this once the model is downloaded.
 - **What Codex reads** — The memories recalled for a turn are added to that turn's prompt, so they are sent to OpenAI together with your message, as everything you type into Codex is. N3MC does not upload your memory database anywhere, but the parts Codex uses in a turn are part of that conversation.
 
-When you connect to an original Free/Pro, the memory is stored on that server. The Codex-side audit log stays on your PC.
-
 ## Free vs Pro
 
 | | Free | Pro |
 |---|---|---|
 | Core features (save, search, automatic recall) | ✅ | ✅ |
-| Exact duplicates within the same turn skipped; the newest version of the same content listed first | ✅ | ✅ |
+| Exact duplicates skipped; the newest version of the same content listed first | ✅ | ✅ |
 | The conversation you are in ranked first (`b_session`) | ✅ | ✅ |
 | The current project's memories recalled first | - | ✅ |
 | Search that stays fast as the memory grows | - | ✅ Above 20,000 records an in-memory index narrows the candidates |
@@ -234,45 +256,34 @@ When you connect to an original Free/Pro, the memory is stored on that server. T
 
 Nothing is deleted or replaced automatically in either edition.
 
-**Start with Free.** When you install Pro, choose the specification for the application you use. Before you move records, check where they will be stored and which IDs the import keeps. You can also connect to a Free/Pro you already have.
+**Start with Free.** You can upgrade to Pro later using the Upgrade specification.
 
 ## Specification Files
 
 | File | Description |
 |---|---|
-| `N3MemoryCore_v1.10.0_Free_JP.md` | Free edition (Japanese) |
-| `N3MemoryCore_v1.10.0_Free_EN.md` | Free edition (English) |
+| `N3MemoryCore_v1.10.1_Free_JP.md` | Free edition (Japanese) |
+| `N3MemoryCore_v1.10.1_Free_EN.md` | Free edition (English) |
 
 > 💡 **A note on annotations in the specification**
 > Throughout the specification file (Markdown), you'll find annotations describing the design intent behind each instruction — written to give you precise control over AI behavior. Before having Codex generate the code, take a moment to read through them. They contain more than just code: the logic behind how to work with AI effectively.
 
 ## Setup
 
-There are two ways to set it up. Method A, generating the code from the specification, is the primary one; Method B, installing the repository's code, is a bonus.
+There are two ways to set it up. Method A, generating the code from the specification, is the primary one; Method B, installing the package, is a bonus. (The names are the same as in the specification.)
 
 ### Method A: Generate from the spec (primary, recommended)
 
 Let Codex generate the code from the specification:
 
 1. **Make a folder**: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mc-free-codex`). The code is generated in this folder and stays in use after setup; do not delete or move it later.
-2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v1.10.0_Free_EN.md` into that folder (put nothing else in it).
-3. **Open Codex in that folder**: in Codex, open that folder as a local workspace.
-4. **Ask**: send this.
+2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v1.10.1_Free_EN.md` into that folder (put nothing else in it).
+3. **Open that folder as a workspace in Codex**.
+4. **Ask**: in the prompt box, send "Please implement N3MemoryCore according to the specification `N3MemoryCore_v1.10.1_Free_EN.md`."
 
-```text
-Implement N3MemoryCore Free for Codex according to N3MemoryCore_v1.10.0_Free_EN.md. Complete prerequisite checks, installation, hook registration, and the tests in sections 6 and 7. After registration, show me the two hooks to review and trust. Once trusted, perform the test inputs and verification commands yourself and report the results in the Evidence Report.
-```
-
-Codex shows the folder and asks you once to confirm it; then it checks Python and the dependencies, writes the code, installs it and registers the hooks. It stops instead if the folder holds another project's files, so that a project of yours is not overwritten.
-
-5. **Trust the two hooks**: in **Settings → Hooks** (CLI: `/hooks`), review and trust `UserPromptSubmit` and `Stop` labeled `N3MC-Free-Codex memory`. If Codex asks you to restart, follow its steps first. Then send "I trusted both hooks." in the setup chat.
-6. **Check the results**: after you trust the hooks, Codex tests in new chats. Check, in the Evidence Report, the three-turn automatic saving, the recall from another chat and the do-not-save request of §6.1–§6.2, and the §7 test results.
-
-**Generating the code or registering the hooks does not finish setup.** Read on to the Evidence Report with the required checks passed. An item that is not verified still needs to be verified.
-
-For planning, the original Free guide gives about 30 minutes to 1 hour for setup. The time in Codex varies with the environment, model, and hook verification.
-The first model download may take several minutes.
-Memory kicks in from the next chat. The generated code stays in that folder: deleting or moving it later stops the memory.
+Codex shows the folder and asks you once to confirm it; then it writes the code, configures the hooks, and sets everything up. It stops instead if the folder holds other files, so that a project of yours is not overwritten.
+Setup takes about 30 minutes to 1 hour (varies by environment and model).
+Memory kicks in from the next session. The generated code stays in that folder: deleting or moving it later stops the memory.
 
 ---
 
@@ -323,7 +334,7 @@ If you see `OK`, each of the two hooks is registered once, with the 120-second t
 
 In **Settings → Hooks** (CLI: `/hooks`), review and trust `UserPromptSubmit` and `Stop` labeled `N3MC-Free-Codex memory`.
 
-If the two hooks are not in the list, quit Codex completely and open it again. Closing the window is not always enough: the app can keep running in the background. On Windows, open the "∧" at the right end of the taskbar (near the clock); if a ChatGPT icon (Codex on some systems) is there, right-click it and quit. If unsure, sign out of Windows once and sign in again.
+If needed, quit Codex completely and reopen it.
 
 When the hooks are trusted, start a new chat in a workspace other than the installation folder.
 
@@ -361,15 +372,44 @@ Downloading or loading the model may be taking time. Check the error and `.memor
 
 ### What to expect after setup
 
-Once setup is complete, everything works automatically from the next chat:
+Once setup is complete, everything works automatically from the next session:
 - Past conversations relevant to your current message are retrieved and injected automatically
-- Codex responds with full context; when it actually uses a memory, it says so briefly at the start of the reply
+- Codex responds with full context ("Regarding what we discussed last time...")
 - Saving and searching happen in the background — no action needed on your part
-- A successful save is not announced each time; a failed save is reported
+- The Stop hook writes a small rules file, `.claude/rules/n3mc-behavior.md`, into each project folder you work in. It tells Codex how to read the recalled block; a file you edited by hand is not replaced
 
 ### Search settings
 
-How memories are recalled can be tuned in `~/.n3mc-free-codex/config.json`. The main settings and what they do are described in the specification. When you connect to an original Free/Pro, the target's search settings are used.
+How memories are recalled can be tuned in `~/.n3mc-free-codex/config.json`. The main settings and what they do are described in the specification.
+
+This code also turns on search settings that are **not in the specification**. They cut unrelated records and help questions asked in another language than the record. Code you generate from the specification does not have them.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `vector_min_cos` | 0.82 (spec 0.85) | Lowest cosine for a vector match |
+| `fts_stopwords` | true | English function words (`the`, `is`, `of`, ...) are not keyword terms |
+| `kw_only_min_terms` | 3 | A record found only by the keywords needs this many question terms (all of them when the question has fewer) |
+| `top_matches_session_max` | 2 | At most this many Top matches from the current session (already in Codex's context) while other sessions have matches; slots left free go back to the current session |
+| `cross_lang_min_cos` | 0.80 | The closest record in the other language can be a Top match |
+| `semantic_rescue_min_cos` / `semantic_rescue_margin` | 0.80 / 0.02 | The closest exchange can be a Top match when it is clearly ahead of the others |
+
+To get the specification's search, write `vector_min_cos` 0.85, `fts_stopwords` false and 0 for the other settings. A `config.json` written by an older version keeps its own `vector_min_cos`.
+
+The specification includes the setting that does not inject the same text twice (`pair_dedupe_enabled`).
+
+### Sharing memory with another N3MC on the same PC (optional)
+
+If you already use another N3MC Free or Pro on this PC — for example the edition for another AI agent — this one can save to and search that memory instead of keeping its own. Write the other server's port and the absolute path of its data folder in `~/.n3mc-free-codex/config.json`:
+
+```json
+  "connect_server_port": 18521,
+  "connect_server_root": "C:/Users/<you>/.n3mc-pro"
+```
+
+- Before each search and save, it checks that the server on that port really uses that data folder. If it does not, or the server is not running, the turn is neither searched nor saved and a notice tells you; the text stays in this folder's `audit.log`. It never falls back to its own memory, and never starts or stops the other server.
+- Records are not copied between the two memories. Commands that work on this folder's own memory (such as `--repair`) are refused while connected.
+- Back up the other memory with its own procedure.
+- To go back to this folder's own memory, set both values to `null`.
 
 ### Backup and restore
 
@@ -378,57 +418,38 @@ from `~/.n3mc-free-codex/`:
 - `.memory/n3memory.db` — the memory database
 - `config.json` — contains `owner_id` and `local_id` UUIDv4 keys
 
-Keep these 2 files together: `config.json` holds the IDs that are stamped on the records in the database. If you also need the raw text, keep `.memory/audit.log` and `audit.log.1` too.
+Keep these 2 files together: `config.json` holds the IDs that are stamped on the records in the database.
 
 **Do not copy `n3memory.db` as a file while N3MC may be running.** The database uses a write-ahead log (WAL): the newest records can still be only in `n3memory.db-wal`, so a copy of `n3memory.db` alone misses them, and the copy opens without an error, so nothing shows that they are missing. Take the backup with SQLite's online backup instead. In an empty folder made for the backup, run (Codex and the memory server may keep running; with `N3MC_FREE_CODEX_HOME` set, that folder is read):
 
 ```bash
-python -c "import os,shutil,sqlite3; from pathlib import Path; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect(Path(h,'.memory','n3memory.db').resolve().as_uri()+'?mode=ro',uri=True); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
+python -c "import os,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect(os.path.join(h,'.memory','n3memory.db')); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
 ```
 
 It writes a consistent `n3memory.db` and a copy of the matching `config.json` into that folder.
 
 To restore:
 
-1. Close Codex, then stop the memory server (check its command line and data folder to make sure it is this server).
-2. Move the current DB, `n3memory.db-wal`, `n3memory.db-shm` and `config.json` out of the data folder (`N3MC_FREE_CODEX_HOME`, or `~/.n3mc-free-codex`) together, to another place.
-3. Copy the backed-up `n3memory.db` into `.memory/` and `config.json` into the data folder, then start it and check the memory.
-
-When you connect to an original Free/Pro, back up the memory DB with the target product's procedure, and back up the Codex-side audit log separately.
+1. Stop the memory server (end the process whose command line contains `n3memorycore_free_codex.n3memory --run-server`; its PID is in `.memory/n3mc.pid`) and close Codex.
+2. Delete `n3memory.db-wal` and `n3memory.db-shm` in `~/.n3mc-free-codex/.memory/` if they are there (they belong to the database being replaced).
+3. Copy the backed-up `n3memory.db` into `~/.n3mc-free-codex/.memory/` and `config.json` into `~/.n3mc-free-codex/`.
 
 ### Uninstall
 
-Ask Codex: "Remove N3MemoryCore Free for Codex, but keep my memory data."
+If you set up via Method A, ask Codex: "Please delete N3MemoryCore." — it also removes the hook configuration.
 
 To do it yourself:
 
-1. Remove only this edition's two hook entries (`UserPromptSubmit`, `Stop`) from Codex's `hooks.json`. Leave other products' hooks in place.
-2. In standalone use, if this edition's memory server is running, check its command line and data folder and stop only that server. Do not stop the server of a connected Free/Pro.
-3. Remove the package with the Python you installed it with:
+1. Remove only the two Free Codex handlers from `$CODEX_HOME/hooks.json` and restart Codex.
+2. Stop the memory server, which keeps running in the background: end the process whose command line contains `n3memorycore_free_codex.n3memory --run-server` (its PID is in `~/.n3mc-free-codex/.memory/n3mc.pid`), or restart the PC.
+3. Remove the package and the data:
 
 ```bash
-python -m pip uninstall n3memorycore-free-codex
+pip uninstall n3memorycore-free-codex
+rm -rf ~/.n3mc-free-codex/                                      # delete data (irreversible)
 ```
 
-4. Keep the data folder so that you can restore. Only if you also want to erase the memory, check your backup and then delete the data folder (irreversible).
-
-### Connect to an original Free or Pro server
-
-If you already use an original Free/Pro on the same PC, Codex can connect to its server and save and search conversations there. Write the target's port and the absolute path of its data folder in the Codex edition's `config.json`.
-
-```json
-{
-  "connect_server_port": 18521,
-  "connect_server_root": "C:/Users/<you>/.n3mc-pro"
-}
-```
-
-This is a Pro example. Set both values for the actual target, and start the target first. Remove both to go back to standalone use.
-
-- It saves to, and searches, the target's DB only when the target has been verified. It does not start, stop or repair the target.
-- The Codex side keeps only the audit log; records are not saved a second time in the local DB. When the target is unavailable, nothing is saved to another DB either.
-- The Codex edition's `--list`, `--show-turn` and `--recall-thread` read the local DB. Read the full text of the target's records with the target product's CLI and data folder (specification §3).
-- Records from standalone use can be written out with all their IDs by `--list --format jsonl`. Which IDs remain after a move is decided by the importing side: check with temporary data before you move real data.
+4. `.claude/rules/n3mc-behavior.md` in your project folders, and the `settings.json.bak-n3mc-*` backups next to `settings.json`, can be deleted by hand.
 
 ## ID Hierarchy
 
@@ -440,7 +461,7 @@ N3MemoryCore uses 6 ID fields to identify the origin and context of each record:
 | `owner_id` | `config.json` | First startup (UUIDv4) | **Owner / data folder** | Identifies whose data this is — for shared/multi-user scenarios and import provenance |
 | `local_id` | `config.json` / API | First startup (UUIDv4), or per request | **Install** | One Codex install has one `local_id`; it is the same in every session. Stored on every record (in Free it is not used in ranking; `b_local` is a Pro feature) |
 | `session_id` | Supplied by Codex (hook input), else made per process | Per conversation | **One conversation** | Groups the memories of one conversation. In Free, drives the `b_session` ranking bias (match=1.0, mismatch=0.6) so the ongoing exchange ranks above unrelated past sessions |
-| `turn_id` | DB record | Supplied by Codex (hook input) | **One exchange** | Ties one user message to the reply that answers it; `--show-turn` and `--recall-thread` take it |
+| `turn_id` | DB record | When your message is saved (UUIDv4) | **One exchange** | Ties one user message to the reply that answers it; `--show-turn` and `--recall-thread` take it |
 | `agent_name` | DB record | Per save (free-form string) | **Display label** | Human-readable label of the writer (`"codex"` for the hooks). `--buffer --agent-id <name>` sets this field |
 
 ```
@@ -455,18 +476,18 @@ agent_name  (a display label, outside the hierarchy: "codex" for the hooks)
 
 ## Extensibility
 
-N3MemoryCore is built from a specification, so extending it is as simple as asking Codex. The items below are examples of things added by changing the specification; they are not in the standard Free for Codex.
+N3MemoryCore is built from a specification, so extending it is as simple as asking Codex.
 
 - **MCP server** — Expose N3MC as an MCP server so other AI tools can access the memory
-- **PostgreSQL migration** — Move from SQLite to PostgreSQL + pgvector (a ready-made edition for a team in one organization is N3MC Pro on PostgreSQL, `n3mc-pro-postgres`)
+- **PostgreSQL migration** — Move from SQLite to PostgreSQL + pgvector (ready-made editions: `n3mc-pro-pg` for one person, `n3mc-pro-pg-team` for an organization)
 - **Custom search logic** — Tune bias coefficients and ranking formulas
 - **Alternative embedding models** — Swap in a different model to suit your use case
-- **Keyword-search tokenizer** — The default keyword index (FTS5 `trigram`, plus a 2-character index for Japanese, Chinese and Korean) was chosen because it works both for languages written without spaces and for languages like English. Adapt the final tokenizer to your own language and environment (e.g. `porter unicode61` to fold English word forms, or a morphological analyzer for higher Japanese precision). Codex can do it for you, including the start-up check that otherwise rebuilds the index as `trigram`, and rebuilding the existing DB's FTS index
+- **Keyword-search tokenizer** — The default keyword index (FTS5 `trigram`, plus a 2-character index for Japanese, Chinese and Korean) was chosen because it works both for languages written without spaces and for languages like English (the PyPI package is used in every country). Adapt the final tokenizer to your own language and environment (e.g. `porter unicode61` to fold English word forms, or a morphological analyzer for higher Japanese precision). Codex can do it for you, including the start-up check that otherwise rebuilds the index as `trigram`, and rebuilding the existing DB's FTS index
 - **Custom ID fields** — Add fields like `project_id` or `tag` to organize memories your way
 - **PDF import** — Extract text from PDF files and store them as searchable memories
 - **Hashtag support** — Codex auto-tags memories with `#hashtags` for filtered search (e.g. `--search "#AWS"`) — works with existing FTS, no DB changes needed
 
-Just load the specification into Codex and say what you want to add. Ask it to go through updating the specification, generating the code and the verification tests.
+Just load the specification into Codex and say what you want to add.
 
 ---
 
