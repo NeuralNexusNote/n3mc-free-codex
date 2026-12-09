@@ -1018,7 +1018,7 @@ python -m n3memorycore_free_codex.n3memory --recall-thread <turn_id> [--before N
 | `--search QUERY [--since DATE] [--until DATE]` | 検索結果をMarkdownで表示する。接続運用では確認済みの本体を検索する。設定読込やサーバー準備の失敗も含め、検索不能の場合はMarkdownに理由を出し、終了コード0。日付指定が不正なら標準エラーに出し、終了コード2。 |
 | `--list [--since DATE] [--until DATE] [--format tsv\|jsonl]` | DB を `rowid` の昇順で読む。JSONL は `id`、`timestamp`、`agent_name`、`content` の4キー。TSV の末尾だけに `Total: N records` を出す。 |
 | `--show-turn ID` | IDと表示時刻を添え、ローカルの往復全文を発言・応答の順に表示する。末尾に総件数を出す。 |
-| `--recall-thread ID [--before N] [--after N] [--format text\|jsonl]` | 起点と同じ会話の前後をrowid順に表示する。前後の既定値はそれぞれ2件。負数は0件として扱う。総件数はテキスト時に標準出力、JSONL時に標準エラーへ出す。 |
+| `--recall-thread ID [--before N] [--after N] [--format tsv\|jsonl]` | 同じ会話の前後を読む。該当するローカル DB がなければ標準エラーに知らせて終了1。 |
 | `--repair` | 単独運用の索引修復を件数制限なしで依頼する。修復件数が正なら表示する。開始前にサーバーを利用できない場合や起動・確認処理が失敗した場合は標準エラーにスキップを通知し、終了コード0。要求の失敗や不正な応答はエラーとして終了コード1。 |
 | `--reembed` | 単独運用でベクトルをバッチ単位で再生成する。標準エラーに進捗、標準出力に完了件数を出す。事前検査で失敗した場合や再開位置のメタデータが不正な場合は、ベクトルと再開位置を変更せず、標準エラーに理由を出して終了コード1。バッチの埋め込み中に失敗した場合は標準エラーに処理済み件数と理由を出し、最後に完了したバッチの再開位置を保持して終了コード1。 |
 | `--hook-submit` | `UserPromptSubmit` の互換入口。UTF-8のイベントJSONを標準入力から読み、検索コンテキストのJSONを返す。本文がnullまたは空白だけなら検索を省き、通知がなければ無出力で終了コード0。除外時は本文を含まない `systemMessage` のJSONを標準出力へ返す。 |
@@ -1581,6 +1581,22 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 |---|---|
 | 往復の重複 | `dedupe_pairs=True` で、Top matches に出た記録の分割は往復の中で `_(shown above as [1])_` になり、ほかの分割は本文のまま。`False` では本文が 2 回出る |
 | 同じ content の集約 | 残る行の `id`・`turn_id`・`session_id`・`agent_name`・`rowid` は新しい記録のもの、`score`・`filter_score`・`cos_sim`・`keyword_relevance` は上の位置の行のもの |
+| `TestNoContextFile` | `--search` が `memory_context.md` を作らない、`--stop` が AGENTS.md からこのインストールの `CONTEXT_FILE` の `@import` を取り除く（控えあり・CRLF のまま・空白を含むパス・スラッシュでもバックスラッシュでも）、該当行がなければ触れない、旧ファイルを消してマーカーを作る、相対の `@../.memory/memory_context.md`、ほかのフォルダの `memory_context.md` を指す `@` の行、`@docs/notes_about_memory_context.md` は残す、BOM 付きの AGENTS.md の 1 行目の `@import` を取り除き BOM を付けたまま書き戻す、cp932 の AGENTS.md はバイト単位で変わらず `--stop` は例外にならない |
+| `TestBehaviorMd` | 目印が同じなら触れない、`_KNOWN_BEHAVIOR_MD_HASHES` に `ade0a59b94f59f9a`・`34ed39efe5a3833d`・`5af3c015c06c62c1` の 3 つが入っている（この指示書にあるのはハッシュだけで、過去のひな形の本文はないので、定数に入っていることを確かめる）、ハッシュがその定数にあるファイルなら控えを取って置き換える（テストでは、代わりの古いひな形を使い、そのハッシュを定数に足す。新しいファイルの 1 行目は `<!-- n3mc-behavior v3 -->` で、Weak Matches の節がある）、手で編集したものは置き換えず知らせを出す、知らせのキーにパスのハッシュが入り、メッセージにパスが入る、手で編集したファイルが 2 つあれば知らせも 2 つ、ファイルの 1 行目が今の目印になったら知らせが消える |
+| `TestHousekeeping` | `--stop` が 30 日より古い `turn_id_*.txt` を消し、新しいものは残す、50 MB を超えた `audit.log` を `audit.log.1` にローテーションする（テストではサイズのしきい値を差し替える） |
+| `TestRepairLocking` | `BUSY_TIMEOUT_SECONDS` は 10。`/repair` がバッチを埋め込んでいる間（1 件 0.2 秒の代役のモデル）に、別の接続が 0.5 秒以内に `BEGIN IMMEDIATE` を取れる。同じ未インデックスの行に対して 2 つの修復を同時に動かしても、どちらもエラーなく終わり、どの行もベクトルは 1 つだけ残る。`_start_server` は、`/health` が別のフォルダを返すサーバーを使わない（`port_conflict`、False を返す） |
+| `TestJapaneseFts` | 空白のない日本語の文が、その語を含む記録に当たる。ひらがなだけの 3 文字を捨てる。記号だけ・2 文字だけの質問で例外にならない |
+| `TestBigramIndex` | `bigram_text('N3MCの設定')` が `N3MC の設 設定`。`記憶` と `PR` がバイグラムの索引で（`hybrid_search` でも）当たる。バイグラムの検索が失敗しても trigram の結果が残る。`delete_memory` のあとバイグラムの行が残らない。`--repair` が古い DB のバイグラムの行を 1 回だけ埋める（2 回動かしても 1 記録 1 行） |
+| `TestSystemInputs` | `<agent-message from=...>` と `<system-reminder>` の入力は保存も検索もせず `turn_id` を変えない。`<agent-message` や `<div>` で始まるユーザーの質問は飛ばさない |
+| `TestReplyRerank` | 返答との近さの並べ直しは既定で off、on なら返答の近い往復が上に来る、DB のエラーでは入力をそのまま返す |
+| `TestRolePrefixNotIndexed` | `[claude] …` と `[user] …` の行が質問 `claude` / `user` に FTS の 2 つの表のどちらでも当たらず、`[code omitted]` を含む行が質問 `code` に当たらない。本文の途中の `[claude]` は当たる |
+| `TestMetaTable` | `init_db` が `meta` を作る。`/repair` が `fts_punct_cleaned` / `fts_bigram` / `embed_model` / `embed_dim` を書く。v1.7.0 の印のファイルの隣に戻した古いデータベース（`meta` のキーなし）でバイグラム索引が埋まる。`embed_model` を `vec_model.txt` から取るのはベクトルがあるときだけ。食い違いで `embed_model_mismatch` が出て、一致で消える |
+| `TestReembed` | `memories_vec` を `float[384]` で作り直し、`meta` の 3 行を消したあと、384 次元の代わりのモデルで `--reembed` が成功し、ベクトルの件数が記録の件数と一致し、`embed_dim` が 384 になる。次元が本当に違うモデルでは何も変えず exit 1。`--reembed` がすべてのベクトルを設定のモデルのものに替え、`embed_model` を書き、知らせを消す。`reembed_cursor` から再開する |
+| `TestRecallThreadSession` | セッション A・B のターンを交互に保存（`a1, b1, a2, b2, a3`）し、`--recall-thread a2 --before 1 --after 1` が `a1, a2, a3` だけを `rowid` の順に返す。`session_id` のない起点は起点だけを返す。`--before 0 --after 0` は起点だけ。SQLite の変数上限を 8 に下げても 12 ターンのセッションを全部返す。TSV・JSONL の列は変わらない |
+| `TestHitTurnId` | 強い一致・弱い一致の見出しに `turn=<turn_id>` が出る。`turn_id` のない記録には出ない |
+| `TestFtsTextRules` | `fts_text_rules` のない DB で、接頭辞付きの文が入った古い FTS の行を `/repair` が `fts_index_text` の文で作り直し、`fts_text_rules` を書く（2 回目は何も変えない）。`max_records` 付きの呼び出しでは `fts_text_cursor` から続ける |
+| `TestChunkLimit` | どのチャンクも `max_chars` を超えない（段落と文の経路、`max_chars` が 400 と小さい値、日本語の文）。`chunk_text('x' * 10 + '\n\n' + 'y' * 400)` は 410 個の文字（`x` と `y`）をすべて残し、400 字以下のチャンクを返す |
+| `TestWindowsHookPaths` | `is_own_hook` は、引用符なしで `\` 区切りの `C:\Tools\n3mc-hook.exe` と `C:\Tools\n3mc-stop-hook.exe` を自分のフックと認識し、`--init` はそのエントリを足さずに置き換える |
 
 
 「これは保存しないでください。」で、同じセッションIDとターンIDのCodexの両フックを実行します。単独・接続の両構成で、両フックが除外通知を返すこと、拒否ターンの監査・検索呼び出し・保存呼び出し・DB行がゼロであることを確認します。同じセッションの次の通常ターンは、そのターンのIDで発言と応答が各1行残ることを確かめます。ほかの拒否表現、引用、実装依頼の対照例も試験します。
