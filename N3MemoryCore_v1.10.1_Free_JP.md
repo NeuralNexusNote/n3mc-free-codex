@@ -1029,7 +1029,7 @@ python -m n3memorycore_free_codex.n3memory --recall-thread <turn_id> [--before N
 
 `--agent-id` はエージェントの表示名です。Freeには取り込み・書き出し・個別削除のCLIはなく、Pro専用のHTTP入口は従来のエラーを返します。
 
-DB がないときは `--list` と `--recall-thread` は stderr に `No DB found at <path>` を出し、終了 1。`--list --format jsonl` は `id`、`timestamp`、`agent_name`、`content` の4キーを出し、`Total:` は出さない。行は `rowid` の昇順。`--format` は `tsv` と `jsonl` を受け付ける。
+DB がないときは `--list`、`--recall-thread`、`--show-turn` は stderr に `No DB found at <path>` を出し、終了 1。`--list --format jsonl` は `id`、`timestamp`、`agent_name`、`content` の4キーを出し、`Total:` は出さない。行は `rowid` の昇順。`--format` は `tsv` と `jsonl` を受け付ける。
 
 ## 4. Codexとの連携
 
@@ -1147,7 +1147,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 ```
 
 - 指定した `turn_id` の全レコードを、Q-A ペアと同じ並び（[user] → [claude]、各ロール内は番号が明確ならチャンク番号順、それ以外は rowid 順）で、**content を切り詰めずに**出す。各レコードの前に `--- <id> saved=<ローカル時刻> ---` の行を置き、最後に `Total: N records`。
-- 自分の DB を直接読む（サーバー不要）。
+- 自分の DB を直接読む（サーバー不要）。DB ファイルがなければ、標準エラーに `No DB found at <path>` を出して終了コード 1 を返す。標準出力は空のままとし、DB は作らない。
 - ローカルの往復が `pair_max_chars` で切れた場合は、省略の行（§5）にこのコマンドが表示されます。接続運用では、接続先製品のCLIとデータルートを使い `--show-turn <turn_id>` または `--recall-thread <turn_id>` で読むよう案内します。
 
 ### レスポンス形式

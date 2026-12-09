@@ -1035,7 +1035,7 @@ Existing user DBs MUST continue to operate under the new specification without r
 
 `--agent-id` is an agent label. Free does not offer data import, export or individual deletion commands. Its Pro-only HTTP routes retain their existing error responses.
 
-When the DB is missing, `--list` and `--recall-thread` print `No DB found at <path>` to stderr and exit 1. `--list` orders rows by ascending `rowid`. `--format` accepts `tsv` and `jsonl`. JSONL rows contain `id`, `timestamp`, `agent_name` and `content`; JSONL does not print `Total:`.
+When the DB is missing, `--list`, `--recall-thread`, and `--show-turn` print `No DB found at <path>` to stderr and exit 1. `--list` orders rows by ascending `rowid`. `--format` accepts `tsv` and `jsonl`. JSONL rows contain `id`, `timestamp`, `agent_name` and `content`; JSONL does not print `Total:`.
 
 ## 4. Codex integration
 
@@ -1153,7 +1153,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 ```
 
 - Prints all records of the given `turn_id` in the same order as Q-A pairs ([user] → [claude], by chunk number within each role when numbering is unambiguous, otherwise by rowid), **without truncating content**. Each record is preceded by a `--- <id> saved=<local time> ---` line, and the output ends with `Total: N records`.
-- Reads our own DB directly (no server needed).
+- Reads our own DB directly (no server needed). If the DB file is missing, print `No DB found at <path>` to stderr and exit with status 1. Leave stdout empty and do not create the DB.
 - The omission line (§5) shows this command for local exchanges. For connected search, it instructs using the connected product CLI with its data root and `--show-turn <turn_id>` or `--recall-thread <turn_id>`.
 
 ### Response Format
