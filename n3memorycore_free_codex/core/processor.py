@@ -376,11 +376,19 @@ _value_patterns = {
     "phone": r"(?:\+?\d[\d(). -]{6,}\d)",
     "birth": r"\d{4}[-/年]\d{1,2}[-/月]\d{1,2}",
     "people": r"\d[\d,]*\s*(?:名|人|people|staff|members|employees)",
+    "percent": r"(?:\d+(?:[.,]\d+)?|[〇零一二三四五六七八九十百]+)\s*(?:[%％]|percent\b|パーセント|割)",
     "time": r"(?:\b\d{1,2}:\d{2}\b|\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?|時)"
             r"|before noon|after noon|noon|midnight|正午|午前中|日の出|日没)",
 }
 
-_roles = r"店長|館長|所長|センター長|部長|責任者|代表者?|担当者|校長|支配人"
+_roles = r"店長|館長|所長|センター長|部長|責任者|代表者?|担当者|校長|支配人|国王|首相|社長|会長"
+_platform = re.compile(r"(?<![a-z0-9])(?:android|ios|ipados|macos|windows)(?![a-z0-9])", re.I)
+_percentage_attributes = (
+    r"\btax(?:es)?\b|\bVAT\b|税",
+    r"\bdiscount\b|割引|値引",
+    r"\bhumidity\b|湿度",
+    r"\binterest\b|金利|利率",
+)
 _time_attributes = {
     "check-in": r"check[ -]?in|チェックイン|入場受付",
     "check-out": r"check[ -]?out|チェックアウト",
@@ -423,6 +431,14 @@ def _requested_evidence(query):
         return None
     if match := re.search(rf"^\s*(.+?)(?:の|での)({_roles}).{{0,12}}(?:誰|だれ|名前|氏名|お名前)", query):
         return EvidenceQuestion("person", query, _scope_text(match[1]), match[2])
+    platform = _platform.search(query)
+    if (platform and len(_platform.findall(query)) == 1
+            and re.search(r"\bversion\b|バージョン", query, re.I)
+            and re.search(r"\bminimum\b|\bat least\b|最低|最小|下限", query, re.I)):
+        return EvidenceQuestion("platform_minimum", query, attribute=platform[0])
+    if re.search(r"何\s*(?:[%％]|パーセント|割)|\bwhat percent(?:age)?\b", query, re.I):
+        attribute = next((p for p in _percentage_attributes if re.search(p, query, re.I)), "")
+        return EvidenceQuestion("percent", query, attribute=attribute)
     if re.search(r"\b(?:which|what|who)\b.*\b(?:carrier|courier)\b", query, re.IGNORECASE):
         qualifiers = tuple(name for name, pattern in _shipment_qualifiers.items() if re.search(pattern, query, re.I))
         return EvidenceQuestion("carrier", query, qualifiers=qualifiers)
@@ -470,11 +486,24 @@ def _has_evidence(content, request):
                 stated = re.search(rf"{request.attribute}(?:の(?:名前|氏名))?\s*[は：:=]\s*([^、。\n;]+)", clause)
                 if stated and not re.match(r"定休日|休み|営業時間|不在|不明|誰|だれ|未", stated[1].strip()):
                     return True
+            elif kind == "platform_minimum":
+                for statement in re.split(r"[,、]|\b(?:but|while|whereas)\b|\band\b(?!\s+(?:above|up|later|higher|newer)\b)",
+                                          clause, flags=re.I):
+                    if re.search(r"\bnot\b|非対応|未対応", statement, re.I):
+                        continue
+                    version = re.search(rf"(?<![a-z0-9]){re.escape(request.attribute)}\s*"
+                                        r"(?:の?最低対応|の?最低)?(?:version\s*|バージョン\s*)?"
+                                        r"(?:is\s+|は\s*|[:：]\s*)?v?\d+(?:\.\d+)*", statement, re.I)
+                    if version and re.search(r"\bminimum\b|\bat least\b|\b(?:or|and) (?:later|newer|higher|above|up)\b|"
+                                             r"\d\+|最低|最小|下限|以降|以上", statement, re.I):
+                        return True
             elif kind == "carrier":
                 if (_carrier_value.search(clause) and
                     all(re.search(_shipment_qualifiers[name], clause, re.I) for name in request.qualifiers)):
                     return True
             else:
+                if kind == "percent" and request.attribute and not re.search(request.attribute, clause, re.I):
+                    continue
                 if kind == "time" and not re.search(_time_attributes[request.attribute], clause, re.I):
                     continue
                 for match in re.finditer(_value_patterns[kind], clause, re.IGNORECASE):
