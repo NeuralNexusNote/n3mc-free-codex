@@ -1,7 +1,6 @@
 """Text preparation, embeddings and hybrid recall."""
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import sqrt
 import re
@@ -296,8 +295,6 @@ def hybrid_search(conn, query, cfg, session_id=None, since=None, until=None, *, 
             hit["keyword_relevance"] = max(hit["keyword_relevance"], relevance)
     normal, weak = [], []
     now = datetime.now(timezone.utc)
-    requested = _requested_evidence(query)
-    promote_supported = requested and requested.kind in {"time", "person", "carrier"}
     for row in candidates.values():
         decay = compute_time_decay(row["timestamp"], cfg["half_life_days"], now)
         multiplier = decay * b_session(row.get("session_id"), session_id)
@@ -305,10 +302,9 @@ def hybrid_search(conn, query, cfg, session_id=None, since=None, until=None, *, 
         lexical = 0.3 * row["keyword_relevance"]
         best = 0.7 * strong_cos + lexical
         original = 0.7 * row["cos_sim"] + lexical
-        direct = _has_evidence(row["content"], requested) if requested else False
-        if (best >= cfg["min_score"] and best > 1e-6) or (promote_supported and direct):
+        if best >= cfg["min_score"] and best > 1e-6:
             normal.append(dict(row, cos_sim=strong_cos, filter_score=best,
-                               score=best * multiplier, weak=False, _direct=direct))
+                               score=best * multiplier, weak=False))
         if original > 1e-6 and (strong_cos != row["cos_sim"] or best < cfg["min_score"]):
             weak.append(dict(row, filter_score=original, score=original * multiplier, weak=True))
     normal.sort(key=lambda row: (row["score"], row["timestamp"], row["id"]), reverse=True)
@@ -322,21 +318,12 @@ def hybrid_search(conn, query, cfg, session_id=None, since=None, until=None, *, 
     cutoff = max((row["filter_score"] for row in normal), default=0) * cfg["relative_min_score_ratio"]
     strong = []
     for row in normal:
-        if row["filter_score"] >= cutoff or row.get("_version_group") or (promote_supported and row.get("_direct")):
+        if row["filter_score"] >= cutoff or row.get("_version_group"):
             strong.append(row)
         else:
             weak.append(dict(row, weak=True))
-    if promote_supported:
-        strong.sort(key=lambda row: row["_direct"], reverse=True)
     strong = _cap(_collapse(strong), limit)
-    unsupported = []
     failed_pairs = set()
-    if requested:
-        visible, _, _ = _pairs(conn, strong, cfg, since, until, failed_pairs)
-        supporting_turns = {turn for turn, rows in visible.items()
-                            if any(_has_evidence(row["content"], requested) for row in rows)}
-        unsupported = [row for row in strong if not row["_direct"] and row.get("turn_id") not in supporting_turns]
-        strong = [row for row in strong if row not in unsupported]
     query_terms = set(db.fts_terms(query)) | set(db.fts_terms(query, bigram=True))
     matches = set().union(*(_term_matches(row["content"], query_terms) for row in strong))
     def weak_key(row):
@@ -344,8 +331,7 @@ def hybrid_search(conn, query, cfg, session_id=None, since=None, until=None, *, 
         bonus = cfg["weak_related_bonus"] if terms & matches and terms - matches else 0.0
         return row["filter_score"] + bonus, row["timestamp"], row["id"]
     weak.sort(key=weak_key, reverse=True)
-    weak = [dict(row, weak=True) for row in unsupported] + weak
-    target = min(limit, max(len(strong) + len(unsupported), cfg["min_results"]))
+    target = min(limit, max(len(strong), cfg["min_results"]))
     seen = {row["content"] for row in strong}
     more = []
     for row in weak:
@@ -370,154 +356,19 @@ def _term_matches(content, terms):
     return {word for word in terms if word in content}
 
 
-_value_patterns = {
-    "money": r"(?:[¥$€£]\s*\d|[\d,.]+\s*(?:円|万円|ドル|USD|JPY|euros?))",
-    "email": r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}",
-    "phone": r"(?:\+?\d[\d(). -]{6,}\d)",
-    "birth": r"\d{4}[-/年]\d{1,2}[-/月]\d{1,2}",
-    "people": r"\d[\d,]*\s*(?:名|人|people|staff|members|employees)",
-    "percent": r"(?:\d+(?:[.,]\d+)?|[〇零一二三四五六七八九十百]+)\s*(?:[%％]|percent\b|パーセント|割)",
-    "time": r"(?:\b\d{1,2}:\d{2}\b|\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?|時)"
-            r"|before noon|after noon|noon|midnight|正午|午前中|日の出|日没)",
-}
-
-_roles = r"店長|館長|所長|センター長|部長|責任者|代表者?|担当者|校長|支配人|国王|首相|社長|会長"
-_platform = re.compile(r"(?<![a-z0-9])(?:android|ios|ipados|macos|windows)(?![a-z0-9])", re.I)
-_percentage_attributes = (
-    r"\btax(?:es)?\b|\bVAT\b|税",
-    r"\bdiscount\b|割引|値引",
-    r"\bhumidity\b|湿度",
-    r"\binterest\b|金利|利率",
-)
-_time_attributes = {
-    "check-in": r"check[ -]?in|チェックイン|入場受付",
-    "check-out": r"check[ -]?out|チェックアウト",
-    "start": r"start\w*|begin\w*|kick[ -]?off|開演|開会|開始|始ま",
-    "end": r"ends?|finish\w*|conclud\w*|閉会|終演|終了|終わ",
-    "open": r"open\w*|開店|開館|開場",
-    "close": r"clos\w+|閉店|閉館",
-    "departure": r"depart\w*|leav\w*|出発|発車",
-    "arrival": r"arriv\w*|到着|着席",
-}
-_shipment_qualifiers = {
-    "international": r"international|overseas|abroad|国際|海外|国外",
-    "domestic": r"domestic|within the country|国内",
-    "sample": r"samples?|サンプル|試料|検体|見本",
-}
-_carrier_value = re.compile(
-    r"(?:shipp?\w*|sent|send\w*|dispatch\w*|deliver\w*)[^。;]{0,40}?"
-    r"(?:\bvia\b|\busing\b|\bby\b|\bwith\b)\s+(?P<carrier>[A-Z][\w&.-]+(?:\s+[A-Z][\w&.-]+){0,3})"
-    r"|(?:carrier|courier)\s*(?:is|was|:)\s+(?P<stated>[A-Z][\w&.-]+(?:\s+[A-Z][\w&.-]+){0,3})"
-    r"|(?:配送業者|運送会社|配送会社|発送業者)[はを：:]\s*(?P<jp>[\w・ー-]{2,30}?)(?:です|を利用|を使用|を使|で発送|に依頼|[\s、]|$)"
-    r"|(?P<jp_via>[\w・ー-]{2,30})で(?:発送|配送|送付)(?:する|します|した|しました|される|されます)"
-)
-
-
-@dataclass(frozen=True)
-class EvidenceQuestion:
-    kind: str
-    query: str
-    subject: str = ""
-    attribute: str = ""
-    qualifiers: tuple[str, ...] = ()
-
-
-def _scope_text(text):
-    return re.sub(r"[^\w]+", "", text.casefold())
-
-
-def _requested_evidence(query):
-    if len(query) > 160 or len(query.splitlines()) != 1:
-        return None
-    if match := re.search(rf"^\s*(.+?)(?:の|での)({_roles}).{{0,12}}(?:誰|だれ|名前|氏名|お名前)", query):
-        return EvidenceQuestion("person", query, _scope_text(match[1]), match[2])
-    platform = _platform.search(query)
-    if (platform and len(_platform.findall(query)) == 1
-            and re.search(r"\bversion\b|バージョン", query, re.I)
-            and re.search(r"\bminimum\b|\bat least\b|最低|最小|下限", query, re.I)):
-        return EvidenceQuestion("platform_minimum", query, attribute=platform[0])
-    if re.search(r"何\s*(?:[%％]|パーセント|割)|\bwhat percent(?:age)?\b", query, re.I):
-        attribute = next((p for p in _percentage_attributes if re.search(p, query, re.I)), "")
-        return EvidenceQuestion("percent", query, attribute=attribute)
-    if re.search(r"\b(?:which|what|who)\b.*\b(?:carrier|courier)\b", query, re.IGNORECASE):
-        qualifiers = tuple(name for name, pattern in _shipment_qualifiers.items() if re.search(pattern, query, re.I))
-        return EvidenceQuestion("carrier", query, qualifiers=qualifiers)
-    if re.search(r"\b(?:what time|when)\b|何時|時刻", query, re.I):
-        for name, attribute in _time_attributes.items():
-            match = re.search(attribute, query, re.I)
-            if match:
-                side = query[:match.start()]
-                if not re.search(r"[ぁ-んァ-ン一-鿿]", query):
-                    side = re.sub(r"^\s*(?:what time|when)\s*(?:does|did|will|is|was)?\s*(?:the|a)?\b\s*", "", side,
-                                  flags=re.I)
-                    if not side.strip():
-                        side = re.sub(r"^\s*(?:time\s+)?(?:for|of|at)\s+(?:the\s+)?", "", query[match.end():], flags=re.I)
-                else:
-                    side = re.sub(r"(?:の|は|が|を)+$", "", side)
-                subject = _scope_text(side)
-                if subject:
-                    return EvidenceQuestion("time", query, subject, name)
-    for pattern, kind in (
-        (r"how much|\b(?:price|fee|budget|cost)\b.*[?？]|"
-         r"^(?:(?:please )?tell me|give me|show me|state|provide)\b.*\b(?:price|fee|budget|cost)\b|いくら|金額|料金|予算", "money"),
-        (r"e-?mail address|メールアドレス", "email"),
-        (r"phone number|電話番号", "phone"),
-        (r"birth(?:day| date)|生年月日|誕生日", "birth"),
-        (r"how many (?:people|staff|members|employees)|何人|人数", "people"),
-    ):
-        if re.search(pattern, query, re.IGNORECASE):
-            return EvidenceQuestion(kind, query)
-    return None
-
-
-def _has_evidence(content, request):
-    kind, query = request.kind, request.query
-    content = db.fts_index_text(content)
-    for part in re.findall(r"[^\n。？！?！;；]+(?:[。？！?！;；]|$|(?=\n))", content):
-        if part.endswith(("?", "？")):
-            continue
-        for clause in re.split(r"(?<!\b[aApP])\.(?=\s)|(?:、|,\s*)(?:一方|ただし|whereas\b|while\b|but\b)", part):
-            if re.search(r"\b(?:maybe|unknown|unconfirmed|might|not decided|hypothetically|if)\b|未定|未確認|"
-                         r"かもしれ|未回答|仮に|担当(?:では|じゃ)ない", clause, re.I):
-                continue
-            if request.subject and request.subject not in _scope_text(clause):
-                continue
-            if kind == "person":
-                stated = re.search(rf"{request.attribute}(?:の(?:名前|氏名))?\s*[は：:=]\s*([^、。\n;]+)", clause)
-                if stated and not re.match(r"定休日|休み|営業時間|不在|不明|誰|だれ|未", stated[1].strip()):
-                    return True
-            elif kind == "platform_minimum":
-                for statement in re.split(r"[,、]|\b(?:but|while|whereas)\b|\band\b(?!\s+(?:above|up|later|higher|newer)\b)",
-                                          clause, flags=re.I):
-                    if re.search(r"\bnot\b|非対応|未対応", statement, re.I):
-                        continue
-                    version = re.search(rf"(?<![a-z0-9]){re.escape(request.attribute)}\s*"
-                                        r"(?:の?最低対応|の?最低)?(?:version\s*|バージョン\s*)?"
-                                        r"(?:is\s+|は\s*|[:：]\s*)?v?\d+(?:\.\d+)*", statement, re.I)
-                    if version and re.search(r"\bminimum\b|\bat least\b|\b(?:or|and) (?:later|newer|higher|above|up)\b|"
-                                             r"\d\+|最低|最小|下限|以降|以上", statement, re.I):
-                        return True
-            elif kind == "carrier":
-                if (_carrier_value.search(clause) and
-                    all(re.search(_shipment_qualifiers[name], clause, re.I) for name in request.qualifiers)):
-                    return True
-            else:
-                if kind == "percent" and request.attribute and not re.search(request.attribute, clause, re.I):
-                    continue
-                if kind == "time" and not re.search(_time_attributes[request.attribute], clause, re.I):
-                    continue
-                for match in re.finditer(_value_patterns[kind], clause, re.IGNORECASE):
-                    if match[0].strip().casefold() not in query.casefold():
-                        return True
-    return False
-
-
 def fmt_saved(timestamp):
     try:
-        local = _parse_timestamp(timestamp).astimezone()
-        return local.strftime("%Y-%m-%d %H:%M (UTC%z)")
-    except (OSError, TypeError, ValueError, OverflowError):
+        parsed = _parse_timestamp(timestamp)
+    except (TypeError, AttributeError, ValueError, OverflowError):
         return str(timestamp)
+    try:
+        local = parsed.astimezone()
+    except (OSError, OverflowError):
+        try:
+            local = (parsed - parsed.utcoffset()).replace(tzinfo=timezone.utc)
+        except (OverflowError, ValueError):
+            return str(timestamp)
+    return local.strftime("%Y-%m-%d %H:%M (UTC%z)")
 
 
 def render_memory_context(query, data, notices=(), *, pair_dedupe=True, connected=False, unavailable=None):
@@ -575,7 +426,8 @@ def render_memory_context(query, data, notices=(), *, pair_dedupe=True, connecte
                 else:
                     lines.append(row["content"])
             if turn in omitted:
-                command = (f"Use the connected product CLI with its data root and `--show-turn {turn}`."
+                command = (f"Use the connected product CLI with its data root and "
+                           f"`--show-turn {turn}` or `--recall-thread {turn}`."
                            if connected else f"Full text: `python -m n3memorycore_free_codex.n3memory --show-turn {turn}`")
                 lines.append(f"_({omitted[turn]} more chunk(s) of this exchange omitted. {command})_")
     return "\n\n".join(lines) + "\n"

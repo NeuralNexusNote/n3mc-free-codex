@@ -356,7 +356,7 @@ from .core.processor import (
 ### 常駐型 FastAPI サーバー
 - **ポート**: デフォルト `18526`（`config.json` の `server_port` で変更可）。同じ PC で別の N3MC（Pro 版など）を動かすときは、フォルダごとに `server_port` を分けること。
 - **待ち受けアドレス**: `bind_host`（既定 `127.0.0.1`）。**既定のまま使うこと。** サーバーの API（検索・一覧・`/shutdown` 等）には認証がないため、ほかの値にするとネットワークから届く。`127.0.0.1` 以外が設定されていたら、起動時に stderr へ警告を出す。
-- **起動タイミング**: `n3mc-free-codex` のいずれかのサブコマンド（または `python -m n3memorycore_free_codex.n3memory`）の実行時、下の「サーバーの確認と入れ替え（`ensure_server`）」に従い、必要なら `python -m n3memorycore_free_codex.n3memory --run-server` として自動的にバックグラウンド起動せよ。PID ファイルの書き込みはアトミック操作（例: `open(..., 'x')` 排他作成フラグ）を使用し、複数プロセスの同時起動を防止すること。
+- **起動タイミング**: 単独運用でサーバーが必要なとき、下の「サーバーの確認と入れ替え（`ensure_server`）」に従い、必要なら `python -m n3memorycore_free_codex.n3memory --run-server` として自動的にバックグラウンド起動せよ。PID ファイルの書き込みはアトミック操作（例: `open(..., 'x')` 排他作成フラグ）を使用し、複数プロセスの同時起動を防止すること。
 - **通信方式**: HTTP over TCP (`http://127.0.0.1:{port}`)。**プロキシを通さない**：`_post` / `_get` は、`urllib.request.urlopen` ではなく `urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=…)` で要求を開く。既定の opener は `HTTP_PROXY` やシステムのプロキシ設定に従う。プロキシがあり、`NO_PROXY` に `127.0.0.1` がないと（社内の PC ではふつうにある）、要求がすべてプロキシに送られ、サーバーがないと判断され、フックのたびにサーバーの起動を待ち、検索は「still starting」になり、保存はベクトルなしの直接保存になる。
 - **Host ヘッダーの確認**: すべてのエンドポイントは、リクエストの `Host` ヘッダーが `127.0.0.1:<port>` または `localhost:<port>` でなければ 403 を返す。そうしないと、ユーザーのブラウザで開いた Web ページが DNS リバインディング（127.0.0.1 に解決される名前）でサーバーに届き、`GET /list` を読めてしまう。CLI は常に `Host: 127.0.0.1:<port>` を送る。FastAPI の `TestClient` は `testserver` を送るので、テストではヘッダーを明示するか、確認を差し替える。**`<port>` は、このサーバーのプロセスが待ち受けているポート**（起動時に読んだ `server_port`）で、いまの `config.json` の値ではない。利用者が `server_port` を変えたあとも、古いサーバーが自分のポートで `/health` と `/shutdown` に答えられないと、CLI が止められない（下の「PID ファイルの扱い」）。
 - **`Origin` ヘッダー付きのリクエストを断る**: リクエストに `Origin` ヘッダーがあれば、値に関係なく（`null` を含む）、すべてのエンドポイントは 403 を返す。`Origin` のないリクエストには、上の `Host` の確認がそのまま働く。ブラウザは、Web ページが別のサイトに送るリクエスト（`fetch`、フォームの POST）に `Origin` を付ける。サーバーは `127.0.0.1` で認証なしに待ち受けるので、ユーザーが開いたページからリクエストを送れてしまい、`Host` の確認では止まらない（その `Host` は `127.0.0.1:<port>` になる）。CLI、フック、テストのクライアントは `Origin` を送らないので、それらの動きは変わらない。この確認は `Host` の確認と同じ場所で、どのエンドポイントの処理よりも前に行う。
@@ -389,11 +389,10 @@ CLI は `/health` の応答を次のように判定する（`_health_decision(he
 
 - **止め方（`_stop_stale_server`）**: まず `POST /shutdown`（本文 `{"root": "<自分の HOME_DIR>"}`）を頼む。v1.3.x のように `/shutdown` を持たないサーバーにだけ、psutil で確かめてからプロセスを終了する。**PID ファイルの番号では止めない**（別のプロセスに使い回されている可能性がある）。
 - **psutil での確かめ（`_is_own_server_process`）**: PID は `/health` の `pid`、それがなければポートで待ち受けているプロセス（`psutil.net_connections`）から得る。そのプロセスのコマンドラインに `n3memorycore_free_codex.n3memory` と `--run-server` があり、環境変数 `N3MC_FREE_CODEX_HOME` から解いたデータフォルダが自分の `HOME_DIR` と同じときだけ「自分のサーバー」とする。psutil が入っていない・権限がない・どれかが一致しない、のときは「確かめられない」。
-- 確かめられないときは止めず、「古いサーバーを止められない。同じ `server_port` を別の N3MC のフォルダが使っている可能性もある。各フォルダの `config.json` の `server_port` を確かめ、手で起動し直すこと」という知らせ（`stale_server`）を出す。自分の古いサーバー（`root` が同じ）を止められなかったときは、同じ DB を使っているので、そのまま使い続ける（`ensure_server` は True）。
+- 確かめられないときは止めず、「Cannot stop the old server. Another N3MC folder may be using the same `server_port`. Check `server_port` in each folder's `config.json` and restart manually.」という知らせ（`stale_server`）を出す。自分の古いサーバー（`root` が同じ）を止められなかったときは、同じ DB を使っているので、そのまま使い続ける（`ensure_server` は True）。
 - **PID ファイルの扱い**: `/health` が応答しないとき、PID ファイルの番号のプロセスが**このフォルダのサーバーだと確かめられたとき（起動中）だけ**、PID ファイルを残したまま `/health` を最大 60 秒（0.5 秒間隔）見て待つ。60 秒たってもまだ起動中なら（初回起動はモデルのダウンロードで 2〜10 分かかる）、**別のサーバーを起動せず、PID ファイルも消さない**。このコマンドはサーバーなしで進め（保存は `_buffer_direct` へ、検索は `_(memory search unavailable: the memory server is still starting)_` を出す）、次のコマンドでまた確かめる。この最大 60 秒の待ちはフックの中で起きるので、`--init` は 2 本のフックを `"timeout": 120` で登録する（§4「フックの制限時間」）。それ以外（番号のプロセスが死んでいる、別のプロセスに使い回されている）は、待たずに PID ファイルを消して起動する。
   - **サーバーが別のポートにいるとき**: 待つ前に、確かめたそのプロセスが、いまの `server_port` 以外のポートで待ち受けていないかを調べる（psutil で、その PID の `LISTEN` の接続）。サーバーが動いている間に利用者が `server_port` を変えると、こうなる。新しいポートの `/health` はずっと答えないので、この確認がないと、コマンドのたびに 60 秒待ち、サーバーはいつまでも起動しない。そうしたポートのうち `/health` がこのフォルダの `root` を返すものに `POST /shutdown`（本文 `{"root": "<自分の HOME_DIR>"}`）を送り、プロセスが終わるのを最大 15 秒待ち、PID ファイルがまだその PID を持っていれば消し、待たずにいまのポートでサーバーを起動する。`/health` が答えないポートや、別の `root` を返すポートには何もしない。PID ファイルの番号でプロセスを止めないことは変わらない。起動中のサーバーはまだどのポートでも待ち受けていないので、上の 60 秒の待ちはそのまま働く。
 - **psutil は必須**: 上の PID ファイルの確かめには psutil が要る。psutil がないと、起動中のサーバーを一度も確かめられず、モデルの読み込み中にコマンドのたびに PID ファイルを消して別のサーバーを起動してしまう（`open(..., 'x')` による防止はこの削除で効かなくなる）。それでも `import psutil` に失敗した場合（壊れたインストール）は、PID ファイルの更新時刻から 60 秒間は PID ファイルのプロセスをすべて「起動中」、それ以降は死んでいるものとして扱う。作られてから 60 秒未満の PID ファイルがある間は、2 つ目のサーバーを決して起動しない。
-人が何かをする必要がある知らせ（`stale_server`、`port_conflict`、`connection_incomplete`、`shared_server_unavailable`、`server_start_failed`、`config_unreadable`、`config_type`、`db_corrupt`、`embed_model_mismatch`、`save_failed`、`exclusion_write_failed`）は `_notify(key, message)` で出す:
 
 #### サーバーの起動（`_start_server`）
 
@@ -441,9 +440,10 @@ CLI は `/health` の応答を次のように判定する（`_health_decision(he
 - **自動では写さない**: このフォルダとつなぎ先のあいだで、記録を写したり移したりしない。前の記録を移すときは、受け取る側の製品の取り込みや移行のコマンドを使う(Free 自身にはない。受け取る側がどの ID を残すかを確かめる)。
 - **バックアップ**: つなぎ先はつなぎ先の手順で、このフォルダの `audit.log` は別に取る。
 
-#### 知らせ（`_notify`）
+#### 知らせ（`notify`）
 
-人が何かをする必要がある知らせは `_notify(key, message)` で出す:
+人が何かをする必要がある知らせ（`stale_server`、`port_conflict`、`connection_incomplete`、`shared_server_unavailable`、`server_start_failed`、`config_unreadable`、`config_type`、`db_corrupt`、`embed_model_mismatch`、`save_failed`、`exclusion_write_failed`）は `notify(key, message)` で出す。
+
 
 1. stderr に出す。
 2. `audit.log` に `{"ts", "hook": "notice", "key", "message"}` を記録する（同じ key・同じ文面は 1 回だけ）。
@@ -480,9 +480,9 @@ PRAGMA wal_autocheckpoint = 1000;
 
 - **Owner ID**: 初回起動時に UUIDv4 を生成し `config.json` に保存。全レコードに刻印せよ。N3MC インスタンス間でデータをマージする際にデータ出所を保持するために使用する。
 - **Local ID**: 初回起動時または `config.json` に未設定の場合、UUIDv4 を生成し固定保存する。N3MCインストール（またはエージェント）の識別子。全レコードに刻印せよ。マルチエージェント時は `/buffer` API の `local_id` パラメータでエージェント固有の UUIDv4 を指定可能（省略時は config.json の値を使用）。
-  - **ユースケース**: 複数の Codex インスタンス（マシンやインストールごとに固有の `local_id`）、同一 N3MC DB を共有する異なるエージェント（Codex + CordX 等が各自のインスタンスで動作し固有の `local_id` を持つ）、エージェント種別やプロジェクト環境ごとの記憶分離。
+  - **ユースケース**: 複数の Codex インスタンス（マシンやインストールごとに固有の `local_id`）、同一 N3MC DB を共有する異なるエージェント（Claude Code 版 Free と Codex 版が各自のインスタンスで動作し固有の `local_id` を持つ）、エージェント種別やプロジェクト環境ごとの記憶分離。
   - **注意**: Free 版では `local_id` はレコードに記録されるが、ランキングには使用されない。同一環境の記憶を優先する `B_local` バイアス乗数は Pro 機能。
-- **Session ID**: 1 つのタスク／プロジェクト／会話に属する記憶をまとめるためのグルーピングキー。**解決順**: (1) `/buffer`・`/search` API 呼び出しでの明示的な `session_id` 引数（最優先 — 既にセッションを管理しているホストが使う。例：n3memory-lite はタスク番号を割り当てる、Ollama 風のチャット切替 UI はチャット ID を渡せる）; (2) `N3MC_FREE_CODEX_SESSION_ID` 環境変数（CLI の `--buffer` / `--search` は、呼び出したプロセスにこの値があれば (1) の `session_id` として送る。常駐サーバーはふつうフックが起動するので、サーバー自身の環境には利用者が CLI 側で設定した値がない。送らないと、利用者の値は効かない）; (3) サーバー起動時に生成するプロセス単位の UUIDv4（ホスト由来のセッション ID を取得できない Codex 等のフォールバック）。全レコードに刻印するが、**`config.json` には永続化しない** — `session_id` は永続的なインストールではなく、一時的なタスク／プロジェクトを識別するためのもの。`b_session` ランキングバイアス（一致 1.0／不一致 0.6）を駆動し、現在のタスクの記憶を無関係な過去セッションより上位に浮上させる。
+- **Session ID**: Codex のフックはホストから受け取ったセッション ID を渡す。CLI では `N3MC_FREE_CODEX_SESSION_ID` があればその値を渡す。未設定なら `--buffer` は CLI プロセスの UUIDv4 を渡し、`--search` はセッション ID を渡さない。保存 API はセッション ID がなければサーバープロセスの UUIDv4 を使い、検索 API は要求で受け取った値だけを使う。`config.json` には永続化しない。順位付けの `b_session` は一致なら 1.0、それ以外は 0.6。
 
 `config.json` の完全スキーマ（未設定項目は以下の規定値で自動初期化せよ）:
 
@@ -530,7 +530,7 @@ PRAGMA wal_autocheckpoint = 1000;
 - `weak_related_bonus`: 弱い候補を補うときの関連語の加点の重み（規定値 `0.025`、§5「検索結果の絞り込みと並べ替え」の手順 7）。`0` で加点しない。
 - `pair_dedupe_enabled`: Top matches に出した分割を、Q-A の往復でもう一度出さない（§5「Q-A ペアリング契約」5）。
 
-既存の `config.json` に残っているクロスエンコーダーと根拠判定の設定は、読み込み時に無視します。
+既存の `config.json` に残っているクロスエンコーダーの設定は、読み込み時に無視します。
 - v1.3.x の `dedup_threshold` と `context_char_limit` は**廃止**。既存の `config.json` に残っていても読まれない（消さなくてよい）。
 - 値は引用符を付けずに書く（`"vector_min_cos": 0.83`）。型が違う値や許される範囲外の値は無視される（§3.5「許される値」）。
 - `config.json` を書き換えると `code_version` が変わり、次のコマンドでサーバーが自動で起動し直して新しい値が効く。
@@ -826,7 +826,7 @@ def python_cmd():
 
 子の Python のプロセス（上のコードのサーバーと、フックのモジュールからの呼び出し）は、すべて `[*python_cmd(), '-m', …]` で起動する。`[sys.executable, '-m', …]` で起動してはならない。`-P`（Python 3.11 から）は、今のフォルダを `sys.path` に足すこと自体をやめさせる。今のフォルダに、このパッケージと同じ名前のフォルダがある場合にも効く。
 
-**この決まりで防げないもの**: 今のフォルダにある、このパッケージ自身と同じ名前（`n3memorycore_free_codex`）のフォルダやファイル。そのフォルダで `python -m …` と打ってプログラムに入るとき（§4 のコマンドと、`python -m` の形で登録されたフック）は、もう一方のパッケージが import されるので、ブロックに届かない。Python 3.10 では、子プロセスも同じである（`-P` がない）。そのフォルダに置かれた `runpy.py` も動く。コンソールスクリプトから入るか、Python 3.11 以降で `python -P -m …` を使えば、起きない。
+**この決まりで防げないもの**: 今のフォルダにある、このパッケージ自身と同じ名前（`n3memorycore_free_codex`）のフォルダやファイル。そのフォルダで `python -m …` と打ってプログラムに入るとき（手動実行。登録するフックは `-I` を使う）は、もう一方のパッケージが import されるので、ブロックに届かない。Python 3.10 では、子プロセスも同じである（`-P` がない）。そのフォルダに置かれた `runpy.py` も動く。コンソールスクリプトから入るか、Python 3.11 以降で `python -P -m …` を使えば、起きない。
 
 **文字コード（UTF-8）**。CLIと `codex_entry.py` で共通の関数を使います。標準入力の読み込みやJSONの出力より前に、対応している標準入力・標準出力・標準エラーをUTF-8に設定します。登録されたフックは `-I` で起動し、呼び出し側のPython用環境変数に依存しません。
 
@@ -846,7 +846,7 @@ db_path = base_dir + "/data/memory.db"   # NG
 db_path = base_dir + "\\data\\memory.db" # NG
 ```
 
-- 対応プラットフォームは **Windows と Linux**（Windows 11 と Ubuntu で確認）。macOS は対象外。どちらの OS でこの指示書からコードを再生成しても、コード変更なしに動作する実装が得られなければならない。
+- 対応プラットフォームは **Windows と Linux**（Windows 11 または Ubuntu で検証）。macOS は対象外。どちらの OS でこの指示書からコードを再生成しても、コード変更なしに動作する実装が得られなければならない。
 
 ---
 
@@ -869,6 +869,7 @@ db_path = base_dir + "\\data\\memory.db" # NG
 
 | キー | 型 | 許される範囲 |
 |---|---|---|
+| `connect_server_port`、`connect_server_root` | 整数、絶対パス、または `null` | §3「同じ PC の別の N3MC サーバーにつなぐ」で確認 |
 | `server_port` | 整数 | 1〜65535 |
 | `search_result_limit` | 整数 | 1〜1365 |
 | `pair_top_n`, `pair_max_chars`, `search_query_max_chars`, `version_min_chars` | 整数 | ≥ 1 |
@@ -900,7 +901,7 @@ db_path = base_dir + "\\data\\memory.db" # NG
 サーバー起動時（`lifespan`）には `PRAGMA integrity_check` を 1 回だけ実行する。一方 `_buffer_direct` フォールバック経路では **`PRAGMA quick_check`** を実行する（`integrity_check` は全テーブル全行走査で大型 DB ではフォールバックの度に数秒〜数分を要し、HTTP 失敗ごとに走らせる経路としては不適切なため、軽量な `quick_check` を使う）。**`quick_check` は 1 プロセスにつき最大 1 回**: 結果をモジュール変数に覚えておく。別のフォルダのサーバーがポートを使っている間はすべてのチャンクが `_buffer_direct` を通るので、呼び出しごとに確かめると、チャンクごとに `quick_check` を実行することになる。いずれも：
 
 1. 結果が `ok` でない場合、DB を `n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak`（ローカル時刻。その名前がすでにあれば `…-2.bak`、`…-3.bak`、…）として退避する。
-2. `n3memory.db-wal` および `n3memory.db-shm` のサイドカーファイルは削除せず、同じ名前の形（`n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak-wal`、`…-shm`）で一緒に**移動する**。新しい空 DB が古い WAL を読み込んではならない — 移動しておけば削除するのと同じくそれは防げる — うえ、WAL には最新の記録が入っていることがあり、バックアップの隣に名前をそろえて置いてあれば `sqlite3 <backup> ".recover"` でまだ読める（復旧の前に `<name>-wal` / `<name>-shm` に名前を戻す）。**開く前に控えを取る**: 本体が DB でないと、SQLite は開くときに `-wal` / `-shm` を消すので、移すものが残らない。`_connect_checked`（下記）は DB を開くたびに、その前に、あるサイドカーごとに `<サイドカー>.n3mc-hold`（`n3memory.db-wal.n3mc-hold`）という名前のハードリンクを作る（ハードリンクを作れないときは写し）。**その名前がすでにあるときは、そのままにして書き込まない**: 同じ時に DB を開いた別の処理が作ったもので、使用中のサイドカーへのハードリンクのことがある。その上に写すと、使用中の `-shm` / `-wal` を上書きして DB を壊す。写しは同じフォルダに一時の名前で作り、`os.replace` で控えの名前に変える。写すときは、サイドカーを通常の `open(…, "rb")` で読む。`shutil.copy2` は使わない。Windows の `shutil.copy2` は OS のファイルコピーの呼び出しで写すので、その間、ほかの接続は使用中の `-shm` を書き込み用に開けず、保存が `attempt to write a readonly database` で失敗する。DB を退避するときは、サイドカーがまだあればそれを、なければ控えを移す。控えはそのあとで消し、DB が問題なく開けたときも消す。**サイドカーを移せないとき**（別のプログラムが開いている）: 本体を移す前に `n3memory.db.quarantine-pending`（JSON `{"backup": "<バックアップのパス>"}`。一時ファイルと `os.replace` で書く）を作り、本体を移せなかったときは消す。サイドカー（またはその控え）をバックアップの隣へ移せないときは、控えを残し、同じ名前で新しい DB を開かず（古い WAL を読み込んでしまう）、移す元と先のパスとエラーを書いた知らせ `db_quarantine_incomplete` を出して例外を上げる。保存は `save_failed` で失敗し、`db_corrupt` はまだ出さない。そのあと DB を開くとき（`_connect_checked` と、サーバーが自分で開くとき）は、まず途中の退避を終える。残ったサイドカーを同じバックアップの隣へ移し、pending のファイルと控えを消し、`db_quarantine_incomplete` を消して `db_corrupt` を出す。まだ失敗するうちは DB を開かない。pending のファイルがある間は、控えを消さない（DB を問題なく開けた別の処理も消さない）。
+2. `n3memory.db-wal` および `n3memory.db-shm` のサイドカーファイルは削除せず、同じ名前の形（`n3memory.db.corrupt-<YYYYmmddHHMMSS>.bak-wal`、`…-shm`）で一緒に**移動する**。新しい空 DB が古い WAL を読み込んではならない — 移動しておけば削除するのと同じくそれは防げる — うえ、WAL には最新の記録が入っていることがあり、バックアップの隣に名前をそろえて置いてあれば `sqlite3 <backup> ".recover"` でまだ読める（復旧の前に `<name>-wal` / `<name>-shm` に名前を戻す）。**開く前に控えを取る**: SQLite は DB を開くとサイドカーを書き換えたり削除したりすることがある。DB オープン用のロック中に、通常の `open()` で同じフォルダの一時ファイルへバイトを写し、`os.replace` で `<サイドカー>.n3mc-hold` にする。既存の控えは変更しない。退避時は控えをバックアップの隣に移し、使用中だったサイドカーを新しい DB を開く前に取り除く。控えがなければ元のサイドカーを移す。正常に開けた場合は控えを削除する。**サイドカーを移せないとき**（別のプログラムが開いている）: 本体を移す前に `n3memory.db.quarantine-pending`（JSON `{"backup": "<バックアップのパス>"}`。一時ファイルと `os.replace` で書く）を作り、本体を移せなかったときは消す。サイドカー（またはその控え）をバックアップの隣へ移せないときは、控えを残し、同じ名前で新しい DB を開かず（古い WAL を読み込んでしまう）、移す元と先のパスとエラーを書いた知らせ `db_quarantine_incomplete` を出して例外を上げる。保存は `save_failed` で失敗し、`db_corrupt` はまだ出さない。そのあと DB を開くとき（`_connect_checked` と、サーバーが自分で開くとき）は、まず途中の退避を終える。残ったサイドカーを同じバックアップの隣へ移し、pending のファイルと控えを消し、`db_quarantine_incomplete` を消して `db_corrupt` を出す。まだ失敗するうちは DB を開かない。pending のファイルがある間は、控えを消さない（DB を問題なく開けた別の処理も消さない）。
    再開時に退避マーカーがあり、本体のバックアップがまだなければ、サイドカーに先立ち元の DB 本体をマーカーの退避先に移す。移動に失敗したらマーカーを残し、DB を開く前に停止する。WAL または SHM が退避先にあり元の名前が消えている場合、古い控えが残っていても退避済みの内容を維持する。本体移動の直前と WAL 移動の直後で中断した状態からの再開を試験する。
 3. 新しい空の DB を作成する。
 4. stderr に警告メッセージを出力し（復旧手順を含む）、知らせ `db_corrupt`（"The memory DB failed its integrity check and was set aside as <path>. A new empty DB is in use. To recover records: sqlite3 <path> .recover | sqlite3 recovered.db"）を出す。この知らせは、ほかの知らせと同じく検索結果の先頭に出る（§3「知らせ」）。
@@ -1052,7 +1053,9 @@ hooks.json を書く前に、登録する Python を隔離モード（-I）で�
 
 Stop フックは、30日より古い監査の受け取り印と除外の目印も確認し、24時間に1回を上限として削除します。
 
-標準入力のUTF-8 JSONオブジェクトを1件読みます。`hook_event_name` があれば呼び出されたイベントと照合します。`session_id` を使い、ない場合は `thread_id` を使います。両方の値が異なる場合、IDが空の場合、`turn_id` がない場合はエラーにします。本文は `UserPromptSubmit` で `prompt`、`Stop` で `last_assistant_message` です。nullや空白だけの本文では検索とDB保存を省きます。読み込み直後に孤立サロゲートを取り除きます。入れ子のオブジェクトも含め、重複キー、サロゲート除去で同じになるキー、有限の数値に変換できない値を含むイベントは、監査・検索・保存の前に終了コード1で拒否します。標準エラーの診断には入力本文を含めません。Claude Code用の旧システム文の接頭辞による判定は外し、同じ文字列で始まる発言も通常の本文として扱います。
+標準入力のUTF-8 JSONオブジェクトを1件読みます。`hook_event_name` があれば呼び出されたイベントと照合します。`session_id` を使い、ない場合は `thread_id` を使います。両方が null 以外で値が異なる場合、IDが空の場合、`turn_id` がない場合はエラーにします。本文は `UserPromptSubmit` で `prompt`、`Stop` で `last_assistant_message` です。nullや空白だけの本文では検索とDB保存を省きます。読み込み直後に孤立サロゲートを取り除きます。入れ子のオブジェクトも含め、重複キー、サロゲート除去で同じになるキー、有限の数値に変換できない値を含むイベントは、監査・検索・保存の前に終了コード1で拒否します。標準エラーの診断には入力本文を含めません。
+
+**システム入力を除く**: 発言が `SYSTEM_PROMPT_PREFIXES`（`<task-notification>`、`<agent-message from=`、`<system-reminder>`）のどれかで始まる場合は repair・保存・検索を行いません。ターン ID は Codex から受け取ります。監査には `{"hook":"UserPromptSubmit","stage":"skipped","reason":"system_prompt"}` だけを書き、補足コンテキストに `_No relevant memories found._` を返します。先頭に連続する閉じた `<system-reminder>…</system-reminder>` ブロックを取り除き、システム接頭辞のない利用者の文が残れば、その文で保存拒否の判定・検索・保存を行います。閉じタグがない場合はシステム入力として扱います。
 
 ```json
 {"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"t1","prompt":"例","cwd":"/project"}
@@ -1146,7 +1149,7 @@ CLI は FastAPI サーバーへ HTTP リクエストを送信する。全エン�
 
 どのエンドポイントも、`Host` ヘッダーがローカルでないとき、またはリクエストに `Origin` ヘッダーがあるときは 403 を返す（§3「常駐型 FastAPI サーバー」）。
 
-- `/buffer` の重複の扱い: **完全に同じ文だけ**を飛ばす（`check_exact_duplicate`）。`turn_id` があるときは**同じ `turn_id` の中だけ**で比べ、`turn_id` がないとき（手動の `--buffer`）は全体で比べる。完全一致を先に調べてから埋め込みを計算する。**類似度（cos_sim）による重複排除は行わない**（§5.4）。
+- `/buffer` の重複の扱い: **完全に同じ文だけ**を飛ばす（`check_exact_duplicate`）。`turn_id` があるときは**同じ `turn_id` の中だけ**で比べ、`turn_id` がないとき（手動の `--buffer`）は全体で比べる。完全一致を先に調べてから埋め込みを計算する。**類似度（cos_sim）による重複排除は行わない**（§5.3）。
 
 ### `--show-turn`（往復の全文）
 
@@ -1200,30 +1203,18 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
-直接質問の根拠判定は、1行で160文字以内の質問に限ります。英語の金額判定は、how much で金額を尋ねる質問や、価格・料金・予算を直接尋ねる質問に適用します。 単独運用では、指定された組織で役職を務める人の氏名（日本語）、指定の対象に関する出来事の時刻（対応する日英の形式）、発送の配送業者（英語の質問と日英の根拠）を直接尋ねる質問を判別します。表示される同じ節の確定した記述で、質問の対象と属性を確認します。配送業者については、発送にその業者を利用する記述と、質問から認識できる国内・海外・サンプルなどの条件を確認します。一般的な表現と値の形式を照合し、個別の組織名・人名・業者名のリストは使いません。質問文、未確定の記述、別の出来事の時刻、同じ品物の保管条件は、求める事実の根拠に数えません。
-
-割合を明示的に尋ねた場合は割合の値を確認し、税率・割引率・湿度・金利では質問に対応する属性も確認します。Android・iOS・iPadOS・macOS・Windows のいずれか一つの最低対応版を直接尋ねた場合は、一つの記述の中にその OS に対応する版番号と下限の指定が必要です。根拠が見当たらない通常候補は弱い候補に移します。日本語で国王・首相・社長・会長の氏名を尋ねた場合も、既存の役職と同様に対象と役職を照合します。いずれも既存の文字数上限内で表示する同一ターンの補足を根拠に含めます。
-
-同じ肯定の節に質問の対象と属性、または値を尋ねられた項目の根拠があれば、値の表記を識別できなくても強い候補に残します。 これらの質問では、ベクトル検索またはキーワード検索で取得済みの行に直接の根拠があれば、スコアの足切りを越えて候補にできます。直接の根拠を持つ行を先に置いて、重複除去、結果件数と同一ターンの上限を適用します。表示する補足会話を選んだ後、行自体か表示対象の同一ターンに根拠がある行を強い候補に残します。根拠がない行は弱い候補に下げ、対応する補足会話と省略件数を外します。金額・電話番号・メールアドレス・生年月日・人数など、ほかの既存の判定は、求める種類の値を従来どおり確認し、もともと弱い候補をそのままにします。質問文に出た仮の値は除外します。既存の候補をCPUで文字列照合し、追加のSQLやモデル推論は行いません。応答フィールド、CLIとフックの形式を維持します。対応範囲は一般的な形式で、言い換えを拾えない場合があります。
-
 
 ## 5. 運用プロトコル
 
 ### 5.1 完全記録と除外
 
-保存拒否を判定するのは利用者の発言だけです。応答は、ターンに除外の目印があるか、イベントに資格情報が含まれるときに除外します。sk- トークンは接頭辞の後ろに数字を1つ以上含むものを対象にします。英字とハイフンだけの語は sk- トークンの対象外です。
-
 対象となる空でない本文には、短さや定型の返事を理由とするフィルターをかけません。分割前に本文全体に `purify_text` を一度使い、フェンスで囲んだコードを `[code omitted]` に置き換え、インラインのバッククォートは保持します。段落・文・固定幅の順で元の文字列を切り出し、`max_chars=400`、`overlap=40` を使います。空でないチャンク内では、インデント・タブ・改行コードを含む空白文字を保持します。空白だけのチャンクは捨ててから `i/N` の番号を付けます。発言には `[user]` または `[user i/N]`、応答には `[claude]` または `[claude i/N]` を付けます。両方にCodexの `session_id` と `turn_id`、`agent_name: codex` を保存します。
-
-記録・検索・DB保存の前にFree Codex版の保存拒否・秘密情報の判定を行います。「この会話の保存はやめてください」「Please don’t save this reply」（曲線型アポストロフィを含む）など、日本語・英語の明示的な保存拒否（Unicodeの改行で区切られた指示を含む）と、秘密鍵・サービストークン・Bearerトークン・秘密らしい値を持つ資格情報の代入などの形式を検出します。「この関数は結果を保存しないで返すように直して」「Why does the hook never save the reply when the server is down?」など、実装についての質問は保存拒否にしません。環境変数の参照、`xxxxxx` のような明確なダミー値、`API key: 環境変数から読みます` の説明は秘密の値にしません。資格情報の代入でも、16 文字未満の ASCII 英字だけで、すべて小文字・すべて大文字・先頭だけ大文字の語は、引用符の有無にかかわらず項目の説明として扱います。たとえば `the password: required field is missing`、`api_key: string in the OpenAPI schema`、`"password":"required"` は保存対象です。それ以外の対応する形式で 6 文字以上の値は、数字か記号を含む、語の中で大文字と小文字が混ざる、または 16 文字以上の場合に検出され得ます。引用符で囲まれていないコードの参照は、参照として扱います。発言が該当したら空の印 `.memory/skip_<sha256(session_id + NUL + turn_id)>` だけを作り、同じターンの応答も除外します。資格情報を検出した応答も除外しますが、すでに保存した発言は残ります。検証とサロゲート除去を先に行い、除外は本文を記録せず `systemMessage` と標準エラーで報告します。成功したフックの標準エラーが画面に出ることには依存しません。
 
 検索結果では強い一致・弱い一致の各見出しに、記録にある turn_id を表示します。補足の往復が省略されても、ローカル記録はこの ID で開けます。
 
 資格情報の判定では、本文に貼ったJSONの引用符付きキー、バッククォートで囲んだ代入値、イベント内の入れ子の辞書にあるキーと文字列値の組も調べます。これらの形式の模擬資格情報で、発言と応答が監査・検索・保存から除外されることを試験します。
 
 実際のフック入口と CLI 互換入口は、同じ本文抽出・除外判定を監査・検索・DB 書込みの前に使います。除外の印は同じ `(session_id, turn_id)` に対して冪等に作り、Stop は監査・保存の前に確認します。印の作成・確認時の I/O エラーは、本文を含まないエラーとして報告します。ホストが渡した `turn_id` を使います。
-
-「これは保存しないでください。」「これを記録しないでください」「この内容は保存しないでください」のような独立した文を、そのターンの明示的な保存拒否として扱います。日本語の判定では、対象と依頼の語尾を含めて文全体を照合します。「この関数は結果を保存しないで返すように直して」のような実装依頼や、「『これは保存しないでください。』と表示する仕様です。」のような仕様文中の引用は保存対象です。
 
 ### 完全記録の不変条件
 
@@ -1233,7 +1224,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 単独運用でHTTP保存が失敗したら、同期の直接保存で補うか失敗を報告します。接続運用では§3の接続先確認とローカルDBへ退避しない規定を守ります。Codexの空白・null本文は§4に従い、Stopで届いた応答は保存できます。§4のCodexイベントの項目を使い、会話ログを再読込したり、空のイベントに本文を補ったりしません。
 
-- **保存拒否と資格情報**: 監査の行・検索・DB より前に、`n3memorycore_free_codex/exclusion.py`（標準ライブラリと `paths` だけを使う）が、次の場合にそのターンを除く。(a) 発言が日本語・英語の明示的な保存拒否（`この会話の保存はやめてください`、`覚えないでください`、直線・曲線どちらのアポストロフィの `Please don’t save this reply`、`off the record`。Unicode の改行で区切られた指示も含む）。保存に触れるだけの質問や依頼は拒否にしない（`この関数は結果を保存しないで返すように直して`、`Why does the hook never save the reply when the server is down?`）。(b) 発言、またはイベントの文字列（入れ子のオブジェクトのキーと値の組も）に資格情報がある。秘密鍵の見出し、サービスのトークン（`sk-…`、`ghp_…`、`github_pat_…`、`AKIA…`、`AIza…`）、Bearer トークン、`api_key`・`access_token`・`secret`・`password`・`パスワード` などに秘密らしい値を代入する形（引用符付きの JSON のキー、バッククォートで囲んだ値を含む）。**秘密らしい値**は、6 文字以上で、数字か記号を含むか、語の中で大文字と小文字が混ざるか、16 文字以上のものである。英字だけの普通の語（すべて小文字、すべて大文字、先頭だけ大文字）で 16 文字未満の値は、説明の文なので秘密としない（`the password: required field is missing`、`api_key: string in the OpenAPI schema` は記録する）。実装についての依頼（`この関数は結果を保存しないで返すように直して`）、環境変数の参照、`xxxxxx` のようなダミー値、`API key: 環境変数から読みます` は資格情報にしない。`ok` などの短文は記録する。
+- **保存拒否と資格情報**: 監査の行・検索・DB より前に、`n3memorycore_free_codex/exclusion.py`（標準ライブラリと `paths` だけを使う）が、次の場合にそのターンを除く。(a) 発言が日本語・英語の明示的な保存拒否（`この会話の保存はやめてください`、`覚えないでください`、直線・曲線どちらのアポストロフィの `Please don’t save this reply`、`off the record`。Unicode の改行で区切られた指示も含む）。保存に触れるだけの質問や依頼は拒否にしない（`この関数は結果を保存しないで返すように直して`、`Why does the hook never save the reply when the server is down?`）。拒否と見なすのは、この会話についての指示として句が終わるときだけである: 英語の `don't save it` などは、目的語（`this conversation`、`in your memory`、`please` まで）のすぐあとで文が終わるときだけ拒否で、文が続くもの（`In the test, do not save it to disk`、`Don't log anything to stdout in the hook.`、`Don't save it to the repo, add it to .gitignore.`）は拒否にしない。`off the record`・`オフレコ`・`ここだけの話` は、引用符やかぎ括弧で囲まれた語（`Explain what 'off the record' means`、`『ここだけの話』という表現の意味は？`）、`What does off the record mean?`、語としての言及（`オフレコの判定の正規表現を直して`）は拒否にしない（`これはオフレコでお願いします`、`ここだけの話だけど、` は拒否）。日本語の拒否の句のあとが `、と` や `って`（人の言葉の引用: `メッセージの記録はしないでほしい、とユーザーに言われたら`）のとき、同じ文に `ように` があるとき（`それを保存しないで、メモリ上で処理するように直して`）は拒否にしない。この会話を指す主語（`この会話は`・`これは`・`この件は` など）のない `記録しないで`・`覚えないで` のあとが `、` で、そのあとに別の指示が続くときは拒否にしない（`ログは記録しないで、標準出力に出して`）。主語があるとき、またはあとが頼みの言葉だけのとき（`これは記録しないで、お願いします`）は拒否である。`メモリに`・`記憶に` などの行き先を伴う `残さないで`・`入れないで` と、`は` のない `記録不要`・`保存不要` は、そうした主語と組になったときに拒否とする（`今の内容はメモリに残さないで`、`これは記憶に入れないでください`、`以降の会話は記録不要です`）。`保存もしないで`・`保存はやめて` は、同じ文の前のほうにそうした主語があるとき（`この件は内緒にして、保存もしないで`）、または文がその頼みだけのとき（`保存はやめてください`）に拒否とする。前に別の話題があるときは拒否にしない（`変更は保存しないでね`、`この関数の結果は保存しないでください`）。主語のない `記録しないで`・`覚えないで` も同じである（`エラーメッセージは記録しないでください` は拒否にしない）。主語は、それだけで一つの語であるものに限る: `変更内容` の `内容`、`エラーメッセージ` の `メッセージ` は、この会話を指さない。`忘れて` のあとが `、` で別の指示が続くときは、会話ではなく考えを捨てる指示なので拒否にしない（`それは忘れて、Bでやって`）。`今の` も会話を指す（`今のは忘れて。`）。英語の `forget` は、文の頭の頼みで、`what I (just) said` か、この会話を指す語のあとで文が終わるときだけ拒否とする（`Please forget what I just said`、`forget this conversation`）。`Forget it.`（もういい、の意味）、`Don't forget that the deploy is tomorrow`、`forget this bug, the real issue is X` は拒否にしない。拒否と判定したターンは DB にも `audit.log` にも残らないので、広く当てると、ふつうの依頼が黙って失われる。(b) 発言、またはイベントの文字列（入れ子のオブジェクトのキーと値の組も）に資格情報がある。秘密鍵の見出し、サービスのトークン（`sk-…`、`ghp_…`、`github_pat_…`、`AKIA…`、`AIza…`、Slack の `xoxb-…`・`xoxa-…`・`xoxp-…`・`xoxr-…`・`xoxs-…`、GitLab の `glpat-…`、Stripe の `sk_live_…`・`sk_test_…`・`rk_live_…`、Hugging Face の `hf_…`、JSON Web Token の `eyJ….eyJ….…`）、置き場所の名前ではない Bearer トークン（`Bearer YOUR_ACCESS_TOKEN_HERE` は記録する）、復号した `user:password` のパスワードが秘密らしい値の `Authorization: Basic <base64>`、秘密らしい値を伴うコマンド行のオプション `--password`・`--passwd`・`--pwd`・`--token`・`--api-key`・`--secret`（`--password Xy7kq2ab`）、URL の中のパスワード（`<scheme>://<user>:<password>@<host>` で、パスワードが秘密らしい値のもの: `postgres://app:S3cretPw9@db.example.com/app`）、`api_key`・`access_token`・`secret`・`secret_access_key`・`password`・`token`（鍵の語は長い名前の終わりにあってもよい: `PGPASSWORD`・`DB_PASSWORD`・`refresh_token`・`GITHUB_TOKEN`。`tokens`・`tokenizer`・`max_tokens` は含まない）・`pass` と `pwd`（それだけで一つの語のときか `_` のあとのときだけ: `DB_PASS`・`MYSQL_PWD`。`bypass` は含まない）・`パスワード` などに秘密らしい値を代入する形（引用符付きの JSON のキー、バッククォートで囲んだ値を含む）。**秘密らしい値**は、6 文字以上で、数字か記号を含むか、語の中で大文字と小文字が混ざるか、16 文字以上のものである。英字だけの普通の語（すべて小文字、すべて大文字、先頭だけ大文字）で 16 文字未満の値は、説明の文なので秘密としない（`the password: required field is missing`、`api_key: string in the OpenAPI schema` は記録する）。コードの式である値は、秘密らしい値としない: 識別子（`.` でつないだものを含む）のすぐあとに `(` か `[` が続くもの（`hash_password(pw)`、`token_response["access_token"]`、`Optional[str]`）、識別子を `.` で 2 つ以上つないだもの（`settings.SECRET_KEY`、`args.password`）、`None`・`null`・`True`・`False`・`undefined` に `)`・`:`・`,` が続いたもの。鍵の名前と同じ値（`client_secret=client_secret`）、大文字と `_` だけの値（`YOUR_API_KEY`）、ひらがな・カタカナ・漢字を含む値（パスワードではなく文章）も、秘密らしい値としない。コードについての会話にはこうした行が多く、除いたターンは DB にも `audit.log` にも残らないためである。代わりに、コードの式と同じ形のパスワード（`foo(1)`、`abc.def`）は記録される。`:` のあとの値が、3 文字以上の語を大文字で始めて 2 つ以上つないだだけで数字を含まないときは、型の名前であり秘密ではない（`password: SecretStr`、`token: AccessToken`）。実装についての依頼（`この関数は結果を保存しないで返すように直して`）、環境変数の参照、`xxxxxx` のようなダミー値、`API key: 環境変数から読みます` は資格情報にしない。`ok` などの短文は記録する。**どの確かめも、文の長さに比例する時間で終える**: `n3mc-hook` のエントリポイントと `--hook-submit` は、どちらも発言全体とイベントのすべての文字列を判定するので、一致のたびに文を読み直す形（`://` の前のスキームを長さの限りなく読む、拒否の句ごとに文の頭から探し直す）だと、長い貼り付けでフックの上限を超える。20 万字の発言も 1 秒かからずに判定する。
 - 除外を audit.log に書かない。入力が除外されたときは同じ `turn_id` の返答も除外する。返答だけに秘密があるときは返答を除外する。本文を載せず、`systemMessage` で `This turn was excluded from memory (a save refusal or a credential was detected).` と知らせる。除外の印を記録できなければ `exclusion_write_failed` を本文なしで記録し、除外を記録できなかったことを知らせる。
 
 ### 5.2 フックと監査
@@ -1257,7 +1248,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 - **【実装仕様】_load_vec_extension 冪等性**: 同一コネクションで sqlite-vec 拡張を2回ロードしても副作用はない。拡張がすでにロード済みの場合、ロード呼び出しは "already" または "duplicate" を含む例外を発生させる。そのような例外はキャッチして続行し、それ以外の例外は再スローする。
 
 ### Q-A ペアリング契約
-同一対話ターンで記録された [user] / [claude i/N] の各行は、共通の `turn_id`（UUID4）を共有します。これにより、同じ質問が後日再出現した場合に、ばらばらのチャンクではなく完全な前回のやり取りを復元して提示できます。
+同一対話ターンで記録された [user] / [claude i/N] の各行は、Codex から受け取った共通の `turn_id`を共有します。これにより、同じ質問が後日再出現した場合に、ばらばらのチャンクではなく完全な前回のやり取りを復元して提示できます。
 
 1. **ターン識別子**: `UserPromptSubmit` の `turn_id` を質問のすべてのチャンクに付ける。
 2. **返答との対応**: `Stop` の `turn_id` を最後の返答のすべてのチャンクに付ける。
@@ -1356,7 +1347,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 > **完了の報告の形**: 利用者が再起動を見落とさないように、完了の報告は次の形で書く。
 > - **再起動の依頼は報告の最後に置きます。** テスト結果と注記のあとに `## ⚠️ Codex の再起動が必要です` を置き、すぐ下に **Codex を完全に終了してから、開き直してください。** と書きます。報告の最後の行は `> ⚠️ **Codex を再起動してフックを信頼するまで、記憶は働きません。**` です。
 > - **再起動の依頼のあとには、何も出さない。** 報告を書く前に、すべての処理（テスト、登録、片付け）を終えておく。依頼のあとに、ほかの段落、まとめ、ツールの実行、別の返答を続けてはならない。理由: 依頼のあとにメッセージが流れると、依頼が画面の上に押し出されて見えなくなり、利用者が再起動を見落とす。
-> - Git がないことを理由にテストをスキップしたと書かない（`Do not write that tests were skipped because git is missing.`）。
+> - Git がないことを理由にテストをスキップしたと書かない。
 > - 再起動のやり方は、見出しの下の太字の 1 文に続けて、初心者向けに、1 つの手順に 1 つの操作で、やさしい言葉で書く。「Codex を再起動してください」の一言だけで済ませてはならない。次の内容を伝える。
 >   1. Codex を完全に終了する。
 >   2. 終了したことを確認する。
@@ -1402,9 +1393,10 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
    - 英語版の例: 任意の架空のキャラクター・場所・固有名詞
 
 5. **FTS 句読点耐性テスト**: 括弧・句読点を含むテキスト（例: `架空の惑星「アルファ9」の気温設定`）を `--buffer` で保存後、括弧を含まないクエリ（例: `アルファ9の気温`）で `--search` を実行し、**上位3件以内にヒット**することを合格基準とする。FTS5 trigram のインデックスに句読点除去が適用されていること、およびクエリ側でも同じ除去が行われていることの両方を検証するテストである。
+   - 英語の例: `"Planet [Alpha-9] temperature settings"` を保存し、`"Alpha-9 temperature"` を検索します。
    - 加えて、記号を含むクエリ（例: `C:\Users\test #tag = @a * $b % AND OR NOT "q"`）で `--search` を実行し、**エラーにならず**（stdout に `memory search unavailable` が出ない）結果が返ることを確認せよ（§3「語の引用符囲みは必須」）。
 
-6. **--repair FTS マイグレーションテスト**: `meta` 表の `fts_punct_cleaned` の行を消した状態で（`python -c "import os,sqlite3; c=sqlite3.connect(os.path.expanduser('~/.n3mc-free-codex/.memory/n3memory.db')); c.execute('DELETE FROM meta WHERE key=?', ('fts_punct_cleaned',)); c.commit()"`）`n3mc-free-codex --repair` を実行し、以下を確認せよ:
+6. **--repair FTS マイグレーションテスト**: この試験で作成した一時データフォルダを `N3MC_FREE_CODEX_HOME` に設定します。`meta` 表の `fts_punct_cleaned` の行を消した状態で（`python -c "import os,sqlite3,pathlib; db=pathlib.Path(os.environ['N3MC_FREE_CODEX_HOME']).resolve()/'.memory'/'n3memory.db'; c=sqlite3.connect(db.as_uri()+'?mode=rw',uri=True); c.execute('DELETE FROM meta WHERE key=?', ('fts_punct_cleaned',)); c.commit()"`）`n3mc-free-codex --repair` を実行し、以下を確認せよ:
    - FTS クリーニングが実行されること（句読点付きレコードがあれば件数が報告される）
    - `meta` 表の `fts_punct_cleaned` の行がまた書かれること
    - 再度 `n3mc-free-codex --repair` を実行しても FTS クリーニングがスキップされること（キーにより全件スキャンが回避される）
@@ -1581,15 +1573,16 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | `TestRender` | `saved=` がローカル時刻、版の一文、省略の行に `--show-turn`、知らせが先頭に出る、弱い候補が Top matches の後、Q-A の往復の前に `## Possibly related (weak matches — may be unrelated)` の下に出て、番号は Top matches から続く、Top matches が 0 件なら `_No relevant memories found._` の後に弱い候補の見出しが出る（行は `[1]` から）、弱い候補がなければその見出しは出ない、`astimezone()` が `OSError` を投げる時刻（`1969-12-31T00:00:00+00:00`）の `saved=` は UTC の時刻に `(UTC+0000)` を付けて出る |
 | `TestServerDecision` | 正常／`code_version` 違い／別のフォルダ／`root` なしで確かめられない、`/shutdown` を先に使う、`root` が違えば 403、死んだ PID ファイルは待たない、PID ファイルのサーバーが別のポートで待ち受けていて、その `/health` がこのフォルダを返すときは、そのポートに `/shutdown` を送り、60 秒待たずに新しいサーバーを起動する。別の `root` を返すポートには `/shutdown` を送らない。`Host` の確認は、いまの `config.json` ではなく、サーバーが待ち受けているポートを使う |
 | `TestRecallThread` | `session_id` の違う 2 つのセッションの往復を交互に保存したとき、`--recall-thread` の前後のターンは起点と同じ `session_id` のものだけ。起点の最初の行に `session_id` がなければ起点のターンだけを出す |
+| `TestHousekeeping` | `--stop` で30日を超えた除外印と監査受領印を削除し、上限を超えた監査ログをローテーションする |
 | `TestNotices` | `notices.json` の `last_shown` が文字列や壊れた値でも `_take_notices` は例外にならず、知らせを出して `last_shown` を今の時刻にする |
 | `TestServerStart` | 待っている間に終了した子プロセスでは待つのをすぐやめ、`server.log` を示す `server_start_failed` を出す、失敗から 5 分以内は新たに起動しない、あとで起動に成功したら知らせとマーカーが消える、60 秒たってもまだ起動中の PID ファイルのプロセスは入れ替えも重複起動もしない、`Popen` にプラットフォームに応じた切り離しのフラグが渡り stderr が `server.log` に行く（プロセスの作成は偽物に差し替え）、PID ファイルもサーバーもない状態で同時に始めた 2 つの `ensure_server` は `Popen` を 1 回だけ呼ぶ、予約した側の `Popen` が例外を出すと予約は消え、あとの呼び出しが起動できる、負けた側は PID ファイルを書き換えない、60 秒未満の空の PID ファイルは起動中とみなす、`Popen` に渡る `cwd` がデータフォルダ（`HOME_DIR`）になる（その場で動かすチェックアウトではそのフォルダ） |
-| `TestServerApi` | `Host: evil.example` のリクエストはどのエンドポイントでも 403、`127.0.0.1:<port>` と `localhost:<port>` は通る、`/buffer`・`/search`・`/repair`・`/list` は普通の `def` 関数、`{"max_records": 200}` 付きの `/repair` は最大 200 件しか処理せず、発言フックは上限20件を送る。`HTTP_PROXY` を別のローカルのサーバーに向けても、`_get` は N3MC のサーバーに届き、プロキシには何も届かない。`Origin: http://evil.example` のリクエストと `Origin: null` のリクエストは、`Host: 127.0.0.1:<port>` でも、どのエンドポイントでも 403。同じリクエストから `Origin` を外すと通る。`_post` と `_get` が送るリクエストには `Origin` ヘッダーがない |
+| `TestServerApi` | `Host: evil.example` のリクエストはどのエンドポイントでも 403、`127.0.0.1:<port>` と `localhost:<port>` は通る、`/buffer`・`/search`・`/repair`・`/list` は普通の `def` 関数、`{"max_records": 200}` 付きの `/repair` は最大 200 件しか処理せず、発言フックは上限200件を送る。`HTTP_PROXY` を別のローカルのサーバーに向けても、`_get` は N3MC のサーバーに届き、プロキシには何も届かない。`Origin: http://evil.example` のリクエストと `Origin: null` のリクエストは、`Host: 127.0.0.1:<port>` でも、どのエンドポイントでも 403。同じリクエストから `Origin` を外すと通る。`_post` と `_get` が送るリクエストには `Origin` ヘッダーがない |
 | `TestForeignServer` | 別のフォルダのサーバーのとき、保存は自分の DB に直接、検索はしない、`--repair` は何もしない |
 | `TestConfig` | 読めない `config.json` を上書きしない、型の違う項目だけ無視、直したら知らせが消える、`config.json` の中身が変わったときだけ `code_version` が変わる、`search_query_max_chars` の `2000.0`、`half_life_days` の `0`、`server_port` の `70000` / `-1`、`min_score` の `1.5` は `config_type` 付きで無視される（`min_results` の `-1` と `1.5` も同じ。`0` は受け付ける。`search_result_limit` の `1366` も `config_type` で無視し、`1365` は受け付ける。`k = 4095` のベクトル検索は動く）、ないファイルは排他作成で作り、同時に作った別のプロセスのファイルは上書きせず読む（`owner_id` は 1 つ）、更新は一時ファイルと `os.replace` を通す、ID のない既存の `config.json`（DB は空）から同時に始めた 2 つのプロセスは、どちらもディスクの `owner_id` / `local_id` で終わり、利用者の設定は残る、何も変えなければサーバーの `code_version` はクライアントと一致し（キーを補って書いたあとも）、サーバーが読んだ直後に `config.json` を変えるとサーバーは `stale`、再起動後に新しい設定で `ok`、`paths.py` の中身だけを変えても `code_version` が変わる |
 | `TestPurifyBeforeChunk` | 2 つのコードブロックとその間の文章を持つ 500 字を超えるユーザー発言で、文章は残り、どちらのコードブロックも保存されない、400 字より長いコードブロックは保存されず置き換えられる |
 | `TestChunkSentences` | 空行のない日本語の文章が、文の途中ではなく `。` / `！` / `？` のあとで分かれる |
 | `TestTimeBounds` | 日付だけの `--since` はローカルの 0 時を UTC に直したもの（UTC 以外の固定のタイムゾーンで）、オフセット付きの値はそのオフセットを守る、`T` と空白の区切りで同じ境界になる、`yesterday` はエラーの行を出して終了ステータス 2、`since > until` はエラー、`astimezone()` が `OSError` を投げるとき（差し替え）、`--since 1969-01-01` と `--until 9999-12-31` は例外にならず UTC として読まれる |
-| `TestDbCorrupt` | 2 回の破損で 2 つのバックアップ（`n3memory.db.corrupt-<time>.bak`）ができ、`-wal` / `-shm` は削除されずに隣へ移される、知らせ `db_corrupt` が出る、`quick_check` は 1 プロセスに 1 回。中身がごみのファイルと、先頭のページが壊れた DB は、次の直接保存と起動時の確認で退避され、`db_corrupt` の通知が出る。`OperationalError` と sqlite-vec の失敗は破損として扱わない。すでにある `n3memory.db-wal.n3mc-hold` / `-shm.n3mc-hold`（使用中のファイルへのハードリンク）は、DB をもう一度開いても変えず、使用中のサイドカーを書き換えない。ハードリンクを作れないときは、控えを通常の `open()` で(`shutil.copy2` を使わず)同じフォルダの一時の名前に写し、`os.replace` で控えの名前に変える。同じ時に別の処理がリンクを作って `os.link` が `FileExistsError` になったときは、控えは使用中のサイドカーと同じファイルのままで、写しは作らず、サイドカーの中身は変わらない。`-wal` または `-shm` をバックアップの隣へ移すのに失敗したときは、控えを残し、新しい DB のファイルを作らず（直接保存は失敗する）、`db_quarantine_incomplete` にバックアップと移す先のパスが出る。原因がなくなると、次に開くときに同じバックアップの隣へ移し、控えとその知らせを消し、`db_corrupt` を出す |
+| `TestDbCorrupt` | 2 回の破損で 2 つのバックアップ（`n3memory.db.corrupt-<time>.bak`）ができ、`-wal` / `-shm` は削除されずに隣へ移される、知らせ `db_corrupt` が出る、`quick_check` は 1 プロセスに 1 回。中身がごみのファイルと、先頭のページが壊れた DB は、次の直接保存と起動時の確認で退避され、`db_corrupt` の通知が出る。`OperationalError` と sqlite-vec の失敗は破損として扱わない。サイドカーは DB を開く前にバイトの写しを作り、既存の控えは変更しない。SQLite がサイドカーを書き換えても、退避した控えの中身は元のままになる。`-wal` または `-shm` をバックアップの隣へ移すのに失敗したときは、控えを残し、新しい DB のファイルを作らず（直接保存は失敗する）、`db_quarantine_incomplete` にバックアップと移す先のパスが出る。原因がなくなると、次に開くときに同じバックアップの隣へ移し、控えとその知らせを消し、`db_corrupt` を出す |
 | `TestSaveFailedNotice` | 直接の保存が 1 回失敗したあと（`save_failed` がある）、サーバー経由の保存（`/buffer` を `ok` と答える偽物に差し替え）で知らせが消える。`skipped` と答えたときも消える |
 | `TestModelRetry` | モデルの読み込みに失敗したあと、`get_model()` は同じモデルを 60 秒間再試行しない。別のモデルは直ちに試す（読み込み関数は偽物に差し替え）、`$N3MC_EMBED_MODEL` は効かない |
 | `TestPackaging` | `psutil` が `pyproject.toml` の `dependencies` に入っている |
@@ -1617,12 +1610,8 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | `TestHitTurnId` | 強い一致・弱い一致の見出しに `turn=<turn_id>` が出る。`turn_id` のない記録には出ない |
 | `TestFtsTextRules` | `fts_text_rules` のない DB で、接頭辞付きの文が入った古い FTS の行を `/repair` が `fts_index_text` の文で作り直し、`fts_text_rules` を書く（2 回目は何も変えない）。`max_records` 付きの呼び出しでは `fts_text_cursor` から続ける |
 | `TestChunkLimit` | どのチャンクも `max_chars` を超えない（段落と文の経路、`max_chars` が 400 と小さい値、日本語の文）。`chunk_text('x' * 10 + '\n\n' + 'y' * 400)` は 410 個の文字（`x` と `y`）をすべて残し、400 字以下のチャンクを返す |
-| `TestWindowsHookPaths` | `is_own_hook` は、引用符なしで `\` 区切りの `C:\Tools\n3mc-hook.exe` と `C:\Tools\n3mc-stop-hook.exe` を自分のフックと認識し、`--init` はそのエントリを足さずに置き換える |
+| `TestWindowsHookPaths` | `is_own_hook` は、引用符なしで `\` 区切りの `C:\Tools\n3mc-free-codex-hook.exe` と `C:\Tools\n3mc-free-codex-stop-hook.exe` を自分のフックと認識し、`--init` はそのエントリを足さずに置き換える |
 
-
-「これは保存しないでください。」で、同じセッションIDとターンIDのCodexの両フックを実行します。単独・接続の両構成で、両フックが除外通知を返すこと、拒否ターンの監査・検索呼び出し・保存呼び出し・DB行がゼロであることを確認します。同じセッションの次の通常ターンは、そのターンのIDで発言と応答が各1行残ることを確かめます。ほかの拒否表現、引用、実装依頼の対照例も試験します。
-
-根拠がある場合とない場合を対にして検索を試験します。店舗の定休日では店長の氏名に答えられず、氏名を登録した応答は強い候補に入ります。出来事の時刻は本来の対象への質問で取得でき、別の対象のチェックイン時刻の根拠には使いません。国際サンプル発送では正しい配送業者を強い上位3行に入れ、サンプルの保管条件を弱い候補に残します。候補の並びと強い候補を修正前と比較し、別の対象を使った日英の設問も試験します。
 
 ### 検索・分割・フックコマンドの回帰確認
 
@@ -1635,7 +1624,7 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 
 ### 接続モードの試験（モデル不要）
 
-以下のケースを `test_codex_hooks.py`、`test_cli_contract.py`、`test_regressions.py`、または専用の `test_connected_mode.py` で検証する。表のケース名は検証内容を示す。パラメーター化した試験でまとめて検証してもよい。
+`test_connected_mode.py` に次のテストを実装します。
 
 つなぎ先は、`/health` が一時フォルダを `root` として返す偽の HTTP サーバー(または `TestClient` のアプリ)にする。本物の N3MC のサーバーと本物のデータフォルダは使わない。
 
@@ -1652,12 +1641,13 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 
 | 試験 | 合格条件 |
 |---|---|
-| 入口の列挙 | `n3memory.py` と `codex_entry.py` の両方が入口として見つかる。 |
-| 入口の最初の処理 | docstringの直後に `import os as _os`、`import sys as _sys` と安全なパス除去ブロックがあり、他のimportより先に実行される。 |
-| 同名ファイルの非実行 | `argparse.py`・`shlex.py`・`queue.py`・`fastapi.py`・`pydantic.py`・`sqlite_vec.py`・`numpy.py`・`uvicorn.py` を置いた別フォルダでCLIの `--help` が成功し、目印ファイルが作られない。 |
-| 試験の有効性 | 同じフォルダの通常の `python -c "import shlex"` は目印を作る。 |
-| チェックアウト内 | リポジトリ直下から `PYTHONPATH` なしで `--help` が成功する。 |
-| 子プロセス | 別フォルダでは `python_cmd()` がPython 3.11以上で `-P` を使い、3.10とチェックアウト内では適切に省く。パッケージ内で直接の `[sys.executable, ...]` による迂回をしない。 |
+| `test_there_are_entry_modules` | `n3memory.py` と `codex_entry.py` の両方が入口として見つかる。 |
+| `test_entry_module_starts_with_the_safe_path_block` | docstringの直後に `import os as _os`、`import sys as _sys` と安全なパス除去ブロックがあり、他のimportより先に実行される。 |
+| `test_files_in_the_current_folder_do_not_run` | `argparse.py`・`shlex.py`・`queue.py`・`fastapi.py`・`pydantic.py`・`sqlite_vec.py`・`numpy.py`・`uvicorn.py` を置いた別フォルダでCLIの `--help` が成功し、目印ファイルが作られない。 |
+| `test_without_the_block_they_would_run` | 同じフォルダの通常の `python -c "import shlex"` は目印を作る。 |
+| `test_a_source_checkout_run_in_place_still_works` | リポジトリ直下から `PYTHONPATH` なしで `--help` が成功する。 |
+| `test_children_are_started_with_dash_P_outside_a_checkout` | 別フォルダでは `python_cmd()` がPython 3.11以上で `-P` を使い、3.10とチェックアウト内では適切に省く。 |
+| `test_no_child_is_started_without_python_cmd` | 子プロセスの起動は `sys.executable` を直接渡さず、`python_cmd()` で作ったコマンドを使う。 |
 
 > **記憶装置の設計** — Free Codex 版の単独運用では、保存した記録を個別に保持し、自動で上書き・結合・削除しません。1 件を消す `/delete` は Pro の機能で、Free の単独サーバーは HTTP 403 を返します。版の並べ替えが有効なとき（既定）、別のやり取りの記録は、コサイン類似度が `version_sim_threshold`（既定で `0.98`）以上などの条件を満たせば同じ内容の版としてまとめ、検索では新しい版を先に並べます（§5 の手順 3）。言い換えた更新が同じ版としてまとめられない場合は、`saved` の時刻で前後を確かめます。
 
@@ -1685,7 +1675,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 | フェーズ | あなたがやること | 使うモデル |
 |---|---|---|
 | 1. 実装 | プロンプトを貼って実装を依頼 | **Sol**（高速） |
-| 2. デバッグ | 3 つのプロンプトを**順番に**貼って検証 | **Sol** |
+| 2. デバッグ | 4 つのプロンプトを**順番に**貼って検証 | **Sol** |
 | 3. 品質レビュー | **新しいセッションを始めてから**、プロンプトを貼って評価・改善を依頼 | **Astra**（深い推論） |
 
 ---

@@ -6,7 +6,10 @@ import sqlite3
 import struct
 import unicodedata
 
-import sqlite_vec
+try:
+    import sqlite_vec
+except ImportError:
+    sqlite_vec = None
 
 BUSY_TIMEOUT_SECONDS = 10
 FTS_TABLES = ("memories_fts", "memories_fts_bi")
@@ -53,6 +56,8 @@ def fts_terms(text, *, bigram=False):
 
 
 def get_connection(db_path):
+    if sqlite_vec is None:
+        raise sqlite3.OperationalError("sqlite-vec is not installed. Recovery: pip install sqlite-vec")
     conn = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
@@ -61,7 +66,9 @@ def get_connection(db_path):
             sqlite_vec.load(conn)
         except sqlite3.Error as error:
             if not any(word in str(error).lower() for word in ("already", "duplicate")):
-                raise
+                raise sqlite3.OperationalError(
+                    f"sqlite-vec could not be loaded ({error}). Recovery: pip install sqlite-vec"
+                ) from error
         finally:
             conn.enable_load_extension(False)
         conn.execute("PRAGMA journal_mode=WAL")

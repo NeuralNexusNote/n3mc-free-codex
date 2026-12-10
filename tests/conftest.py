@@ -10,7 +10,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from n3memorycore_free_codex import n3memory, paths, state, store, transport
+from n3memorycore_free_codex import n3memory, paths
 from n3memorycore_free_codex.core import database, processor
 
 CACHE = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
@@ -39,14 +39,14 @@ def isolated(tmp_path, monkeypatch):
         "SERVER_LOG": memory / "server.log", "SERVER_START_FAILED": memory / "server_start_failed",
     }.items():
         monkeypatch.setattr(paths, key, value)
-    monkeypatch.setattr(store, "_quick_checked", False)
+    monkeypatch.setattr(n3memory, "_quick_checked", False)
     monkeypatch.setattr(n3memory.app.state, "_state", {})
 
     def blocked(*args, **kwargs):
         pytest.fail("unit tests must not contact a running server or start a subprocess server")
 
-    monkeypatch.setattr(transport, "request", blocked)
-    monkeypatch.setattr(transport, "_launch", blocked)
+    monkeypatch.setattr(n3memory, "request", blocked)
+    monkeypatch.setattr(n3memory, "_launch", blocked)
     return root
 
 
@@ -69,7 +69,7 @@ def vectors(monkeypatch):
 
 @pytest.fixture
 def config(isolated):
-    return state.load_config()[0]
+    return paths.load_config()[0]
 
 
 @pytest.fixture

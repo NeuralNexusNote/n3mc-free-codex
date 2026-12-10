@@ -10,7 +10,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from . import paths, state
+from . import paths
 
 EVENTS = {"UserPromptSubmit": "--prompt", "Stop": "--stop"}
 MODULE = "n3memorycore_free_codex.codex_entry"
@@ -94,16 +94,16 @@ def register_hooks():
         raise OSError("Isolated Python cannot import the hook. Reinstall in a virtual environment "
                       "or writable system site-packages directory.") from error
     target = hook_path()
-    with state.lock(target.with_name(target.name + ".n3mc.lock"), timeout=5, stale=60):
+    with paths.lock(target.with_name(target.name + ".n3mc.lock"), timeout=5, stale=60):
         previous = target.read_bytes() if target.exists() else None
         document = json.loads(previous.decode("utf-8-sig")) if previous is not None else {}
         original = json.loads(previous.decode("utf-8-sig")) if previous is not None else None
         _replace_hooks(document)
         if document == original:
             return target, False
-        output = state.json_bytes(document)
+        output = paths.json_bytes(document)
         if previous is not None:
             backup = target.with_name(f"{target.name}.{uuid4().hex}.bak")
-            state.atomic_write(backup, previous)
-        state.atomic_write(target, output)
+            paths.atomic_write(backup, previous)
+        paths.atomic_write(target, output)
     return target, True

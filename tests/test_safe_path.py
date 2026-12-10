@@ -12,7 +12,7 @@ from n3memorycore_free_codex import paths
 
 
 @pytest.mark.parametrize("name", ["n3memory", "codex_entry"])
-def test_bootstrap_discards_an_unrelated_working_directory_before_other_imports(name):
+def test_entry_module_starts_with_the_safe_path_block(name):
     entrypoint = Path(paths.__file__).parent / f"{name}.py"
     statements = ast.parse(entrypoint.read_text(encoding="utf-8")).body
     first, second, guard = statements[1:4]
@@ -22,7 +22,7 @@ def test_bootstrap_discards_an_unrelated_working_directory_before_other_imports(
     assert "del _sys.path[0]" in ast.unparse(guard)
 
 
-def test_in_place_checkout_can_run_without_pythonpath():
+def test_a_source_checkout_run_in_place_still_works():
     repo = Path(paths.__file__).resolve().parent.parent
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
@@ -32,7 +32,7 @@ def test_in_place_checkout_can_run_without_pythonpath():
     assert "--buffer" in result.stdout
 
 
-def test_child_python_uses_safe_path_outside_the_source_tree(tmp_path, monkeypatch):
+def test_children_are_started_with_dash_P_outside_a_checkout(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     command = paths.python_cmd()
     assert command[0] == sys.executable
@@ -40,3 +40,54 @@ def test_child_python_uses_safe_path_outside_the_source_tree(tmp_path, monkeypat
         assert command[1:] == ["-I"]
     else:
         assert command[1:] == (["-P"] if sys.version_info >= (3, 11) else [])
+
+
+
+def test_there_are_entry_modules():
+    folder = Path(paths.__file__).parent
+    entries = {
+        p.stem for p in folder.glob("*.py")
+        if any(isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'"
+               for node in ast.parse(p.read_text(encoding="utf-8")).body)
+    }
+    assert entries == {"n3memory", "codex_entry"}
+
+
+@pytest.fixture
+def shadowed_checkout(tmp_path):
+    repo = Path(paths.__file__).resolve().parent.parent
+    env = dict(os.environ, PYTHONPATH=str(repo))
+    for name in ("argparse", "shlex", "queue", "fastapi", "pydantic", "sqlite_vec", "numpy", "uvicorn"):
+        (tmp_path / f"{name}.py").write_text(
+            "from pathlib import Path\nPath('marker').touch()\nraise ImportError('unexpected module')\n",
+            encoding="utf-8",
+        )
+    return tmp_path, env
+
+
+def test_files_in_the_current_folder_do_not_run(shadowed_checkout):
+    cwd, env = shadowed_checkout
+    result = subprocess.run([sys.executable, "-B", "-m", "n3memorycore_free_codex.n3memory", "--help"],
+                            cwd=cwd, env=env, capture_output=True, encoding="utf-8", timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert "usage:" in result.stdout
+    assert not (cwd / "marker").exists()
+
+
+def test_without_the_block_they_would_run(shadowed_checkout):
+    cwd, env = shadowed_checkout
+    result = subprocess.run([sys.executable, "-B", "-c", "import shlex"], cwd=cwd, env=env,
+                            capture_output=True, encoding="utf-8", timeout=20)
+    assert result.returncode != 0 and (cwd / "marker").exists()
+
+
+
+def test_no_child_is_started_without_python_cmd():
+    folder = Path(paths.__file__).parent
+    launches = []
+    for p in folder.rglob("*.py"):
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in {"subprocess.Popen", "subprocess.run"}:
+                launches.append(ast.unparse(node.args[0]))
+    assert launches
+    assert not any("sys.executable" in command for command in launches)

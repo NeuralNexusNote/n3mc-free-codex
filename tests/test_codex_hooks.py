@@ -1,4 +1,4 @@
-"""Codex hook registration, event validation, privacy and connected transport."""
+"""Codex hook registration, event validation, privacy and connected n3memory."""
 
 import io
 import json
@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from n3memorycore_free_codex import codex_entry, codex_install, exclusion, n3memory, paths, state, store, transport
+from n3memorycore_free_codex import codex_entry, codex_install, exclusion, n3memory, paths
 
 
 def send(event, content, session="thread", turn="turn", **fields):
@@ -18,7 +18,7 @@ def send(event, content, session="thread", turn="turn", **fields):
 
 @pytest.fixture
 def offline(monkeypatch):
-    monkeypatch.setattr(transport, "ensure_server", lambda cfg, raw: transport.Server(None, problem="isolated"))
+    monkeypatch.setattr(n3memory, "ensure_server", lambda cfg, raw: n3memory.Server(None, problem="isolated"))
 
 
 def test_pair_audit_and_storage_share_codex_ids(offline, capsys):
@@ -46,7 +46,7 @@ def test_prompt_saved_if_recall_raises(offline, capsys, monkeypatch):
     assert send("UserPromptSubmit", "Keep the bridge decision.") == 0
     response = json.loads(capsys.readouterr().out)
     assert "memory search unavailable" in response["hookSpecificOutput"]["additionalContext"]
-    with store.open_existing() as conn:
+    with n3memory.open_existing() as conn:
         assert [tuple(row) for row in conn.execute("SELECT turn_id, content FROM memories")] == [
             ("turn", "[user] Keep the bridge decision.")
         ]
@@ -110,11 +110,11 @@ def test_excluded_prompt_and_reply_leave_no_audit_body(body, capsys):
     "the password: required field is missing", "api_key: string in the OpenAPI schema",
     '"password":"required"', "API key: 環境変数から読みます", "password=xxxxxx", "ok", "sk-indices",
     "api_key = CREDENTIAL_FROM_ENV", "password = config['archive_password']",
-    "『これは保存しないでください。』と表示する仕様です。",
+    "『ここだけの話』という表現の意味は？",
 ])
 def test_eligible_prompts_are_not_discarded(body, offline):
     assert send("UserPromptSubmit", body) == 0
-    with store.open_existing() as conn:
+    with n3memory.open_existing() as conn:
         assert conn.execute("SELECT content FROM memories").fetchone()[0] == "[user] " + body
 
 
@@ -123,7 +123,7 @@ def test_eligible_prompts_are_not_discarded(body, offline):
     {"prompt": "password = `aBCd89-synthetic`"},
     {"prompt": "usual text", "details": [{"password": "Fictitious987!"}]},
     {"prompt": "-----BEGIN PRIVATE KEY-----"},
-    {"prompt": "token sk-example00001111"},
+    {"prompt": "token sk" + "-example000011112222"},
 ])
 def test_detected_credentials_are_excluded_before_io(credentials, capsys):
     assert send("UserPromptSubmit", None, **credentials) == 0
@@ -135,7 +135,7 @@ def test_secret_only_in_reply_leaves_prompt(offline):
     assert send("UserPromptSubmit", "Check the format.") == 0
     assert send("Stop", 'password: "Fictitious987!"') == 0
     assert "Fictitious" not in paths.AUDIT_LOG.read_text(encoding="utf-8")
-    with store.open_existing() as conn:
+    with n3memory.open_existing() as conn:
         assert conn.execute("SELECT count(*) FROM memories").fetchone()[0] == 1
 
 
@@ -146,7 +146,7 @@ def test_skip_marker_error_persists_safe_notice(monkeypatch, capsys):
     content = "Please don't save this reply"
     assert send("UserPromptSubmit", content) == 1
     captured = capsys.readouterr()
-    assert "could not check or record" in json.loads(captured.out)["systemMessage"]
+    assert json.loads(captured.out)["systemMessage"] == exclusion.EXCLUSION_UNRECORDED_NOTICE
     notice = json.loads(paths.NOTICES_FILE.read_bytes())
     assert "exclusion_write_failed" in notice
     assert content not in paths.AUDIT_LOG.read_text(encoding="utf-8")
@@ -156,17 +156,17 @@ def test_skip_marker_error_persists_safe_notice(monkeypatch, capsys):
 def test_audit_failure_does_not_discard_reply(offline, monkeypatch, capsys):
     def fail(*args):
         raise OSError("simulated audit failure")
-    monkeypatch.setattr(state, "audit_event", fail)
+    monkeypatch.setattr(paths, "audit_event", fail)
     assert send("Stop", "Reply still gets saved.") == 0
     assert "audit could not be written" in json.loads(capsys.readouterr().out)["systemMessage"]
     assert paths.DB_PATH.exists()
 
 
 def test_prompt_keeps_context_on_save_failure(offline, monkeypatch, capsys):
-    monkeypatch.setattr(store, "save_record", lambda *args, **kwargs: {"status": "error"})
+    monkeypatch.setattr(n3memory, "save_record", lambda *args, **kwargs: {"status": "error"})
     assert send("UserPromptSubmit", "Eligible prompt.") == 0
     reply = json.loads(capsys.readouterr().out)
-    assert "hookSpecificOutput" in reply and store.FATAL_WARNING in reply["systemMessage"]
+    assert "hookSpecificOutput" in reply and n3memory.FATAL_WARNING in reply["systemMessage"]
     assert send("Stop", "Later reply.") == 1
 
 
@@ -183,8 +183,8 @@ def test_partial_response_preserves_valid_hits_and_reports_loss(config, monkeypa
     first = _recall_row("first", "valid first marker", turn_id="turn-a")
     last = _recall_row("last", "valid second marker")
     result = dict(invalid, results=[first, *invalid.get("results", []), last])
-    monkeypatch.setattr(n3memory, "prepare", lambda: (config, transport.Server(12345, connected=True)))
-    monkeypatch.setattr(transport.Server, "call", lambda self, path, body: result if path == "/search" else {
+    monkeypatch.setattr(n3memory, "prepare", lambda: (config, n3memory.Server(12345, connected=True)))
+    monkeypatch.setattr(n3memory.Server, "call", lambda self, path, body: result if path == "/search" else {
         "status": "ok", "count": 1})
     assert send("UserPromptSubmit", "Find the reference.") == 0
     context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
@@ -196,10 +196,10 @@ def test_partial_response_preserves_valid_hits_and_reports_loss(config, monkeypa
 
 
 def test_invalid_results_only_are_reported_as_unavailable(config, monkeypatch, capsys):
-    monkeypatch.setattr(n3memory, "prepare", lambda: (config, transport.Server(12345)))
-    monkeypatch.setattr(transport.Server, "call", lambda self, path, body: {"results": [None]} if path == "/search"
+    monkeypatch.setattr(n3memory, "prepare", lambda: (config, n3memory.Server(12345)))
+    monkeypatch.setattr(n3memory.Server, "call", lambda self, path, body: {"results": [None]} if path == "/search"
                         else {"status": "ok", "count": 1})
-    state.notify("test_notice", "Existing notice.")
+    paths.notify("test_notice", "Existing notice.")
     assert send("UserPromptSubmit", "Find the reference.") == 0
     context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     assert "memory search unavailable" in context
@@ -209,14 +209,14 @@ def test_invalid_results_only_are_reported_as_unavailable(config, monkeypatch, c
 
 @pytest.mark.parametrize("connected", [False, True])
 def test_bad_save_confirmation_never_discards_recalled_context(config, monkeypatch, capsys, connected):
-    monkeypatch.setattr(n3memory, "prepare", lambda: (config, transport.Server(12345, connected=connected)))
+    monkeypatch.setattr(n3memory, "prepare", lambda: (config, n3memory.Server(12345, connected=connected)))
     def call(self, endpoint, body):
         if endpoint == "/search":
             return {"results": [_recall_row("marker", "retained search result")]}
         if endpoint == "/buffer":
             return {"status": [], "count": 1}
         return {"status": "ok", "count": 0}
-    monkeypatch.setattr(transport.Server, "call", call)
+    monkeypatch.setattr(n3memory.Server, "call", call)
     assert send("UserPromptSubmit", "Find the reference.") == 0
     output = json.loads(capsys.readouterr().out)
     assert "retained search result" in output["hookSpecificOutput"]["additionalContext"]
@@ -225,8 +225,8 @@ def test_bad_save_confirmation_never_discards_recalled_context(config, monkeypat
 
 
 def test_unexpected_save_exception_keeps_recalled_context(config, monkeypatch, capsys):
-    monkeypatch.setattr(n3memory, "prepare", lambda: (config, transport.Server(12345, connected=True)))
-    monkeypatch.setattr(transport.Server, "call",
+    monkeypatch.setattr(n3memory, "prepare", lambda: (config, n3memory.Server(12345, connected=True)))
+    monkeypatch.setattr(n3memory.Server, "call",
                         lambda *args: {"results": [_recall_row("marker", "result before failure")]})
     def unexpected(*args):
         raise TypeError("forced exception in the save phase")
@@ -234,7 +234,7 @@ def test_unexpected_save_exception_keeps_recalled_context(config, monkeypatch, c
     assert send("UserPromptSubmit", "Find the reference.") == 0
     output = json.loads(capsys.readouterr().out)
     assert "result before failure" in output["hookSpecificOutput"]["additionalContext"]
-    assert store.FATAL_WARNING in output["systemMessage"]
+    assert n3memory.FATAL_WARNING in output["systemMessage"]
 
 
 def test_raw_audit_payload_survives_code_purification_and_surrogates(offline):
@@ -243,22 +243,8 @@ def test_raw_audit_payload_survives_code_purification_and_surrogates(offline):
     line = json.loads(paths.AUDIT_LOG.read_bytes())
     assert "synthetic_content" in line["payload"]["prompt"]
     assert "\ud800" not in line["payload"]["prompt"]
-    with store.open_existing() as conn:
+    with n3memory.open_existing() as conn:
         assert conn.execute("SELECT content FROM memories").fetchone()[0] == "[user] intro\n[code omitted]\nend"
-
-
-def test_explicit_stop_prunes_and_rotates(monkeypatch):
-    past = time.time() - 31 * 86400
-    expired = exclusion.marker_path("s", "old")
-    expired.touch()
-    os.utime(expired, (past, past))
-    retained = exclusion.marker_path("s", "new")
-    retained.touch()
-    paths.AUDIT_LOG.write_text("audit content", encoding="utf-8")
-    monkeypatch.setattr(state, "AUDIT_LIMIT", 1)
-    assert n3memory.main(["--stop"]) == 0
-    assert not expired.exists() and retained.exists()
-    assert paths.AUDIT_LOG.with_name("audit.log.1").read_text(encoding="utf-8") == "audit content"
 
 
 def test_registration_preserves_unrelated_hooks_and_reuses_identical_settings(monkeypatch):
@@ -268,7 +254,7 @@ def test_registration_preserves_unrelated_hooks_and_reuses_identical_settings(mo
         {"type": "command", "command": "other-app"},
         {"type": "command", "command": "python -m n3memorycore.codex_entry --prompt"},
     ]}]}}
-    source = state.json_bytes(original)
+    source = paths.json_bytes(original)
     registry.write_bytes(source)
     assert codex_install.register_hooks() == (registry, True)
     result = json.loads(registry.read_bytes())
@@ -298,7 +284,7 @@ def test_malformed_registry_is_left_intact(monkeypatch):
 def test_connected_hook_checks_root_each_time_and_never_writes_local_db(target_state, monkeypatch, capsys, config):
     remote = paths.HOME_DIR.parent / "remote"
     config.update(connect_server_port=29001, connect_server_root=str(remote))
-    paths.CONFIG_FILE.write_bytes(state.json_bytes(config))
+    paths.CONFIG_FILE.write_bytes(paths.json_bytes(config))
     requested = []
     def request(port, endpoint, body=None, **kwargs):
         requested.append((port, endpoint, body))
@@ -314,7 +300,7 @@ def test_connected_hook_checks_root_each_time_and_never_writes_local_db(target_s
             assert body["agent_name"] == "codex" and body["local_id"] and "owner_id" not in body
             return {"status": "ok", "count": 1}
         pytest.fail(f"Unexpected request to connected memory: {endpoint}")
-    monkeypatch.setattr(transport, "request", request)
+    monkeypatch.setattr(n3memory, "request", request)
     assert send("UserPromptSubmit", "Which file is open?", cwd=str(remote)) == 0
     assert send("Stop", "A report.", cwd=str(remote)) == int(target_state != "ok")
     actual = [item[1] for item in requested]

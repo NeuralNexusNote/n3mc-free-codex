@@ -15,18 +15,13 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   never started or stopped. Off by default.
 
 ### Removed
-- **The CPU cross-encoder rerank (specification §5, step 5b) and the judgement that gives no Top matches for a
-  fact question that no stored record answers (step 6b) are removed.** The rerank model
-  (`hotchpotch/japanese-reranker-xsmall-v2`, about 150 MB) is a Japanese-specialised model and was downloaded on
-  the first start. Nothing is downloaded for them any more, and the server no longer loads a rerank model. The
-  settings `rerank_enabled`, `rerank_model`, `rerank_alpha`, `rerank_candidates`, `rerank_query_chars`,
-  `evidence_gate_enabled`, `evidence_min_rerank` and `evidence_min_rerank_latin` are gone, and `/search` no longer
-  The ordering of the Top matches is as in 1.9.3; the other 1.9.4 changes (the weak-related bonus, no chunk twice,
-  and the fixes) stay.
+- Standalone search ranks results without a cross-encoder or direct-question answer checks.
 
 ### Fixed
 - Align the Python package and its version metadata with the Free Codex v1.10.1 specification.
-- Report an exclusion-marker I/O failure without including the hook event in the notice or audit log.
+- Detect save refusals and credentials using the Free exclusion rules. Report marker I/O failures without storing the event body.
+- Preserve pre-open WAL and SHM bytes when quarantining a corrupt database.
+- Render one four-column TSV row per record in `--list` and `--recall-thread`.
 
 ### Docs
 - README (EN / JP): the requirements now list the Codex plan and the generation effort of Method A — about
@@ -35,8 +30,7 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README (EN / JP): the top now gives what a reader needs before deciding — who it is for, what you get, what you do,
   what it costs, where the memory lives, when it is not a fit, and the license — followed by the shortest way to
   start. A table for choosing among the N3MemoryCore products is added. The comparison with Lite names generation
-  from the specification as the primary setup, and "What is saved" names the turns that are not saved (a save
-  cap. No change to the code or the specification.
+  from the specification as the primary setup, and "What is saved" names the save-refusal and credential exclusions.
 
 ## [1.10.0] - 2026-12-02
 
@@ -68,6 +62,6 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hybrid vector and FTS retrieval, session-aware ranking and local SQLite storage.
 - Index metadata, repair and resumable re-embedding support.
 - Safer hook save failure reporting, index repair and provenance consistency.
-- Documentation for WAL-safe backup and `N3MC_HOME` configuration.
+- Documentation for WAL-safe backup and `N3MC_FREE_CODEX_HOME` configuration.
 
 For historical changes to earlier versions, see the repository's Git history.

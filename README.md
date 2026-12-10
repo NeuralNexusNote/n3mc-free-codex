@@ -87,14 +87,14 @@ This project prioritizes Instructions over Static Code. Please read our [Develop
 | Product | Best for | Where the memory lives, and how it is provided |
 |---|---|---|
 | [`n3mc-free-codex`](https://github.com/NeuralNexusNote/n3mc-free-codex) (N3MC Free) | Giving Codex a memory that does not fade. Start here if you are new | Your own PC (SQLite). Free and public (Apache License 2.0) |
-| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite) (N3MC MCP Lite) | A working memory that clears itself after 7 days, shared by Codex and MCP applications such as the Codex desktop app | A Redis Stack that you run. Free and public (Apache License 2.0) |
+| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite) (N3MC MCP Lite) | A working memory that clears itself after 7 days, shared by Claude Code and MCP clients such as Claude Desktop | A Redis Stack that you run. Free and public (Apache License 2.0) |
 | `n3mc-pro` (N3MC Pro) | Long use across many projects: recalls the current project first, stays fast as records grow, and starts from where you stopped | Your own PC (SQLite). Paid, one person |
-| `n3mcmcp-pro` (N3MC MCP Pro) | Using the N3MC Pro memory from the Codex desktop app as well | Your own PC (SQLite). Paid, one person |
+| `n3mcmcp-pro` (N3MC MCP Pro) | Using N3MC Pro memory through MCP, including from Claude Desktop | Your own PC (SQLite). Paid, one person |
 | `n3mc-pro-pg` (PostgreSQL, personal) | Keeping the memory of several PCs and your own AI agents on one server of your own, separated by use | Your own server (PostgreSQL). Paid, one person |
 | `n3mc-pro-pg-team` (PostgreSQL, organization) | A team inside one company: each member's private memory is kept apart from what the team shares | A server in the company (PostgreSQL). Paid, one legal entity |
-| `n3mcmcp-pro-pg-team` (PostgreSQL, organization + MCP) | The organization edition above, also used from the Codex desktop app | A server in the company (PostgreSQL). Paid, one legal entity |
+| `n3mcmcp-pro-pg-team` (PostgreSQL, organization + MCP) | The organization edition above, also accessible through MCP | A server in the company (PostgreSQL). Paid, one legal entity |
 
-What the paid products sell is the specification and its documents. The purchaser's Codex writes the code from the specification. See the sales page for prices.
+What the paid products sell is the specification and its documents. The agent named in the purchased edition generates the code from its specification. See the sales page for prices.
 
 ## How It Works
 
@@ -129,29 +129,32 @@ Powered by Codex's hook system. Everything happens automatically — no user act
 
 ### What Codex receives
 
-This is the block the hook added for the Wednesday question. It was captured from a real run of the hooks (a temporary data folder; the second session was started in a different folder from the first).
+The following sample uses the hook’s renderer to show how the returned matches and their exchange appear in Codex.
 
 ```text
 # Recalled Memory Context
-Search query: Which database did we decide to use for the website, and why?
+
+Search query: Where is the survey desk?
 
 ## Top matches (use these to answer the question)
 
 _If several versions of the same content appear, the one with the newest `saved` time is the current one._
 
-## [1] score=0.5283 saved=2026-11-22 15:58 (UTC+0900) codex
-[user] Let's use PostgreSQL for the website's database. Several people will edit at the same time, and SQLite locks the whole file on every write.
+## [1] score=0.6100 saved=2026-01-12 13:00 (UTC+0900) codex turn=example-venue
+[claude] The survey desk is in Juniper Hall.
 
 ## Possibly related (weak matches — may be unrelated)
 
-## [2] score=0.3339 saved=2026-11-22 15:58 (UTC+0900) codex
-[claude] Agreed, PostgreSQL it is. The reason, for the record: several editors at the same time, and SQLite allows one writer at a time. Next step: write the schema for the articles table.
+## [2] score=0.3100 saved=2026-01-12 13:00 (UTC+0900) codex turn=example-exhibit
+[claude] The exhibit is in Cedar Hall.
 
 ## Previous matching Q-A exchanges (supplementary context)
 
-### turn_id: 9df50a6f-8a92-4401-b096-9e3daec22566 saved=2026-11-22 15:58 (UTC+0900)
-[user] Let's use PostgreSQL for the website's database. Several people will edit at the same time, and SQLite locks the whole file on every write.
-[claude] Agreed, PostgreSQL it is. The reason, for the record: several editors at the same time, and SQLite allows one writer at a time. Next step: write the schema for the articles table.
+### turn_id: example-venue saved=2026-01-12 13:00 (UTC+0900)
+
+[user] Where is the survey desk?
+
+_(shown above as [1])_
 ```
 
 `Top matches` are the records that passed the relevance floors. When few records pass, the closest of the records that did not are added under `Possibly related`. The last part shows the whole exchange a top match belongs to.
@@ -191,15 +194,15 @@ There are two free N3MemoryCore builds. **If this is your first time, start with
 
 | | **N3MC Free** (this repository) | **[N3MC MCP Lite](https://github.com/NeuralNexusNote/n3mcmcp-lite)** |
 |---|---|---|
-| Works with | Codex only | Codex (hooks), and the Codex desktop app and other MCP clients (MCP) |
-| What gets saved | Every message and reply, automatically (hooks) | In Codex, every message and reply (hooks); in other applications, what the AI decides to save (`save_memory`) |
+| Works with | Codex only | Claude Code (hooks) and MCP clients such as Claude Desktop |
+| What gets saved | Every message and reply, automatically (hooks) | In Claude Code, eligible messages and replies (hooks); in MCP clients, what the AI decides to save (`save_memory`) |
 | How long it is kept | No expiry | 7 days, then deleted automatically |
 | What you need | Python 3.10+ | Python 3.10+ and Docker (Redis Stack) |
-| Setup | Give the specification to Codex and let it generate the code (primary). `pip install n3memorycore-free-codex` and `n3mc-free-codex --init` also work | Start Redis Stack, then give the specification to Codex and let it generate the code (primary). `pip install n3memorycore-mcp-lite` and `n3mc-lite --init` also work; other applications register the MCP entry |
-| Good for | Beginners; long-term memory for Codex | Users who can run Docker; short-lived working memory for a project, shared with the Codex desktop app |
+| Setup | Give the specification to Codex and let it generate the code (primary). `pip install n3memorycore-free-codex` and `n3mc-free-codex --init` also work | Start Redis Stack, then give the specification to Claude Code and let it generate the code (primary). See the Lite README for pip, plugin and MCP client setup |
+| Good for | Beginners; long-term memory for Codex | Users who can run Docker; short-lived working memory for a project, shared with MCP clients |
 
 - **Choose Free** if you use Codex and want it to remember your conversations without extra software.
-- **Choose Lite** if you also use the Codex desktop app or another MCP client (Cursor, …), or you want memory that forgets by itself after a short project, and you are comfortable starting Docker.
+- **Choose Lite** if you use Claude Code or an MCP client, want working memory that expires after seven days, and can run Redis Stack.
 
 **Free is not the right tool if:**
 
@@ -378,26 +381,7 @@ Once setup is complete, everything works automatically from the next session:
 - Past conversations relevant to your current message are retrieved and injected automatically
 - Codex responds with full context ("Regarding what we discussed last time...")
 - Saving and searching happen in the background — no action needed on your part
-- The Stop hook writes a small rules file, `.claude/rules/n3mc-behavior.md`, into each project folder you work in. It tells Codex how to read the recalled block; a file you edited by hand is not replaced
-
-### Search settings
-
-How memories are recalled can be tuned in `~/.n3mc-free-codex/config.json`. The main settings and what they do are described in the specification.
-
-This code also turns on search settings that are **not in the specification**. They cut unrelated records and help questions asked in another language than the record. Code you generate from the specification does not have them.
-
-| Setting | Default | Effect |
-|---|---|---|
-| `vector_min_cos` | 0.82 (spec 0.85) | Lowest cosine for a vector match |
-| `fts_stopwords` | true | English function words (`the`, `is`, `of`, ...) are not keyword terms |
-| `kw_only_min_terms` | 3 | A record found only by the keywords needs this many question terms (all of them when the question has fewer) |
-| `top_matches_session_max` | 2 | At most this many Top matches from the current session (already in Codex's context) while other sessions have matches; slots left free go back to the current session |
-| `cross_lang_min_cos` | 0.80 | The closest record in the other language can be a Top match |
-| `semantic_rescue_min_cos` / `semantic_rescue_margin` | 0.80 / 0.02 | The closest exchange can be a Top match when it is clearly ahead of the others |
-
-To get the specification's search, write `vector_min_cos` 0.85, `fts_stopwords` false and 0 for the other settings. A `config.json` written by an older version keeps its own `vector_min_cos`.
-
-The specification includes the setting that does not inject the same text twice (`pair_dedupe_enabled`).
+- When generating from the specification, place its managed N3MC block in the checkout’s `AGENTS.md`. Codex reads that block for guidance on using recalled context.
 
 ### Sharing memory with another N3MC on the same PC (optional)
 
@@ -425,7 +409,7 @@ Keep these 2 files together: `config.json` holds the IDs that are stamped on the
 **Do not copy `n3memory.db` as a file while N3MC may be running.** The database uses a write-ahead log (WAL): the newest records can still be only in `n3memory.db-wal`, so a copy of `n3memory.db` alone misses them, and the copy opens without an error, so nothing shows that they are missing. Take the backup with SQLite's online backup instead. In an empty folder made for the backup, run (Codex and the memory server may keep running; with `N3MC_FREE_CODEX_HOME` set, that folder is read):
 
 ```bash
-python -c "import os,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect(os.path.join(h,'.memory','n3memory.db')); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
+python -c "import os,pathlib,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect((pathlib.Path(h).resolve()/'.memory'/'n3memory.db').as_uri()+'?mode=ro',uri=True); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
 ```
 
 It writes a consistent `n3memory.db` and a copy of the matching `config.json` into that folder.
@@ -433,7 +417,7 @@ It writes a consistent `n3memory.db` and a copy of the matching `config.json` in
 To restore:
 
 1. Stop the memory server (end the process whose command line contains `n3memorycore_free_codex.n3memory --run-server`; its PID is in `.memory/n3mc.pid`) and close Codex.
-2. Delete `n3memory.db-wal` and `n3memory.db-shm` in `~/.n3mc-free-codex/.memory/` if they are there (they belong to the database being replaced).
+2. Move any existing `n3memory.db-wal` and `n3memory.db-shm` from `~/.n3mc-free-codex/.memory/` to a separate recovery folder before copying in the backup.
 3. Copy the backed-up `n3memory.db` into `~/.n3mc-free-codex/.memory/` and `config.json` into `~/.n3mc-free-codex/`.
 
 ### Uninstall
@@ -451,7 +435,7 @@ pip uninstall n3memorycore-free-codex
 rm -rf ~/.n3mc-free-codex/                                      # delete data (irreversible)
 ```
 
-4. `.claude/rules/n3mc-behavior.md` in your project folders, and the `settings.json.bak-n3mc-*` backups next to `settings.json`, can be deleted by hand.
+4. Remove just the N3MC block from the checkout’s `AGENTS.md`. You may delete the Free Codex backups named `hooks.json.<UUID>.bak` beside `hooks.json`.
 
 ## ID Hierarchy
 
@@ -463,7 +447,7 @@ N3MemoryCore uses 6 ID fields to identify the origin and context of each record:
 | `owner_id` | `config.json` | First startup (UUIDv4) | **Owner / data folder** | Identifies whose data this is — for shared/multi-user scenarios and import provenance |
 | `local_id` | `config.json` / API | First startup (UUIDv4), or per request | **Install** | One Codex install has one `local_id`; it is the same in every session. Stored on every record (in Free it is not used in ranking; `b_local` is a Pro feature) |
 | `session_id` | Supplied by Codex (hook input), else made per process | Per conversation | **One conversation** | Groups the memories of one conversation. In Free, drives the `b_session` ranking bias (match=1.0, mismatch=0.6) so the ongoing exchange ranks above unrelated past sessions |
-| `turn_id` | DB record | When your message is saved (UUIDv4) | **One exchange** | Ties one user message to the reply that answers it; `--show-turn` and `--recall-thread` take it |
+| `turn_id` | DB record | Supplied by Codex in the hook input | **One exchange** | Ties one user message to the reply that answers it; `--show-turn` and `--recall-thread` take it |
 | `agent_name` | DB record | Per save (free-form string) | **Display label** | Human-readable label of the writer (`"codex"` for the hooks). `--buffer --agent-id <name>` sets this field |
 
 ```

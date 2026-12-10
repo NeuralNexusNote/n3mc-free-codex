@@ -4,17 +4,20 @@ import os as _os
 import sys as _sys
 
 if __name__ == "__main__":
-    _cwd = _os.path.normcase(_os.path.abspath(_os.getcwd()))
-    _parent = _os.path.normcase(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-    if _sys.path and _os.path.normcase(_os.path.abspath(_sys.path[0])) == _cwd != _parent:
-        del _sys.path[0]
+    try:
+        _cwd = _os.path.normcase(_os.path.abspath(_os.getcwd()))
+        _parent = _os.path.normcase(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        if _sys.path and _os.path.normcase(_os.path.abspath(_sys.path[0])) == _cwd != _parent:
+            del _sys.path[0]
+    except OSError:
+        pass
 
 import argparse
 import json
 import math
 import sys
 
-from . import exclusion, paths, state
+from . import exclusion, paths
 from .core import processor
 from .project import project_name
 
@@ -98,8 +101,8 @@ def _exclusion(event, payload, session, turn, body):
             exclusion.mark(session, turn)
         return excluded
     except OSError:
-        message = "N3MC could not check or record the exclusion. Check the memory data folder."
-        state.notify("exclusion_write_failed", message)
+        message = exclusion.EXCLUSION_UNRECORDED_NOTICE
+        paths.notify("exclusion_write_failed", message)
         _emit(warnings=[message])
         return None
 
@@ -118,32 +121,46 @@ def handle(event, stream=None):
             reason = "invalid UTF-8"
         else:
             reason = type(error).__name__
-        state.diagnostic(f"N3MC: invalid {event} input: {reason}")
+        paths.diagnostic(f"N3MC: invalid {event} input: {reason}")
         return 1
+    is_system = event == PROMPT and body.startswith(exclusion.SYSTEM_PROMPT_PREFIXES)
+    if is_system:
+        body = exclusion.strip_leading_reminders(body)
+        is_system = not body or body.startswith(exclusion.SYSTEM_PROMPT_PREFIXES)
     excluded = _exclusion(event, payload, session, turn, body)
     if excluded is None:
         return 1
     if excluded:
         if event == STOP:
             try:
-                state.housekeeping()
+                paths.housekeeping()
             except OSError:
-                state.diagnostic("N3MC: could not prune expired turn metadata.")
-        state.diagnostic(exclusion.EXCLUDED_NOTICE)
+                paths.diagnostic("N3MC: could not prune expired turn metadata.")
+        paths.diagnostic(exclusion.EXCLUDED_NOTICE)
         _emit(warnings=[exclusion.EXCLUDED_NOTICE])
+        return 0
+    if is_system:
+        warnings = []
+        try:
+            paths.audit_system_prompt()
+        except OSError:
+            warning = f"N3MC: {event} audit could not be written."
+            paths.diagnostic(warning)
+            warnings.append(warning)
+        _emit("_No relevant memories found._", warnings)
         return 0
     warnings = []
     try:
-        state.audit_event(event, raw, payload)
+        paths.audit_event(event, raw, payload)
     except OSError:
         warning = f"N3MC: {event} audit could not be written."
-        state.diagnostic(warning)
+        paths.diagnostic(warning)
         warnings.append(warning)
     if not body.strip():
         _emit(warnings=warnings)
         return 0
 
-    from . import n3memory, store
+    from . import n3memory
 
     context = None
     failed = False
@@ -154,11 +171,11 @@ def handle(event, stream=None):
                 try:
                     target.call("/repair", {"max_records": 200})
                 except Exception as error:
-                    state.diagnostic(f"N3MC: prompt repair deferred: {type(error).__name__}")
+                    paths.diagnostic(f"N3MC: prompt repair deferred: {type(error).__name__}")
             try:
                 context = n3memory.recall(body, cfg, target, session)
             except Exception as error:
-                state.diagnostic(f"N3MC: prompt recall failed: {type(error).__name__}")
+                paths.diagnostic(f"N3MC: prompt recall failed: {type(error).__name__}")
                 context = "# Recalled Memory Context\n\nmemory search unavailable\n"
         fields = {"agent_name": "codex", "session_id": session, "turn_id": turn}
         if target.connected and (project := project_name(payload.get("cwd"))):
@@ -172,11 +189,11 @@ def handle(event, stream=None):
                 if target.connected:
                     break
     except Exception as error:
-        state.diagnostic(f"N3MC: {event} could not finish: {type(error).__name__}")
+        paths.diagnostic(f"N3MC: {event} could not finish: {type(error).__name__}")
         failed = True
     if failed:
-        state.notify("save_failed", store.FATAL_WARNING)
-        warnings.append(store.FATAL_WARNING)
+        paths.notify("save_failed", n3memory.FATAL_WARNING)
+        warnings.append(n3memory.FATAL_WARNING)
     _emit(context, warnings)
     return int(failed and context is None)
 
