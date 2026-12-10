@@ -173,6 +173,7 @@ n3mc-free-codex/
 └── .memory/
     ├── n3memory.db
     ├── n3mc.pid
+    ├── n3mc.port.json
     ├── audit.log / audit.log.1
     ├── skip_<sha256>
     ├── server.log / server_start_failed
@@ -394,7 +395,7 @@ The CLI classifies the `/health` response as follows (`_health_decision(health)`
 - **PID file handling**: when `/health` does not respond, **only if the process with the PID-file number is verified to be this folder's server (i.e. it is starting up)**, keep the PID file and poll `/health` for up to 60 seconds (0.5 s interval). If it is still starting after 60 seconds (the first start downloads the model, which takes 2–10 minutes), **do not start another server and do not delete the PID file**: this command proceeds without the server (saves go to `_buffer_direct`, searches print `_(memory search unavailable: the memory server is still starting)_`), and the next command checks again. This 60-second wait runs inside the hooks, so `--init` registers both hooks with `"timeout": 120` (§4 "Hook time limit"). Otherwise (the process is dead or the PID has been reused by another process), delete the PID file without waiting and start the server.
   - **The server moved to another port**: before waiting, check whether that verified process is listening on a port other than the current `server_port` (psutil, `LISTEN` connections of that PID). This happens when the user changed `server_port` while the server ran: `/health` on the new port never answers, and without this check every command would wait 60 seconds and no server would ever start. For each such port whose `/health` reports this folder's `root`, send `POST /shutdown` (body `{"root": "<own HOME_DIR>"}`) to that port, wait up to 15 seconds for the process to end, delete the PID file if it still holds that PID, and start the server on the current port without waiting. A port whose `/health` does not answer or reports another `root` is left alone. The process is still never stopped by its PID-file number. While the server is still starting it listens on no port, so the 60-second wait above applies as before.
 - **psutil is required**: the PID-file check above needs psutil. Without it, the starting server can never be verified: its PID file would be deleted and another server started on every command while the model is loading (the `open(..., 'x')` guard would be defeated by that deletion). If `import psutil` fails anyway (a broken install), treat every PID-file process as "still starting" for 60 seconds after the PID file's modification time and as dead afterwards; never start a second server while a PID file younger than 60 seconds exists.
-Notices that require human action (`stale_server`, `port_conflict`, `connection_incomplete`, `shared_server_unavailable`, `server_start_failed`, `config_unreadable`, `config_type`, `db_corrupt`, `embed_model_mismatch`, `save_failed`, `behavior_md_edited:<hash>`) are emitted with `_notify(key, message)`:
+Notices that require human action (`stale_server`, `port_conflict`, `connection_incomplete`, `shared_server_unavailable`, `server_start_failed`, `config_unreadable`, `config_type`, `db_corrupt`, `embed_model_mismatch`, `save_failed`, `exclusion_write_failed`) are emitted with `_notify(key, message)`:
 
 #### Starting the server (`_start_server`)
 
@@ -444,7 +445,7 @@ By default this folder keeps its own memory (**standalone mode**). To share the 
 
 #### Notices (`_notify`)
 
-Notices that require human action (`stale_server`, `port_conflict`, `server_start_failed`, `config_unreadable`, `config_type`, `db_corrupt`, `behavior_md_edited:<hash>`) are emitted with `_notify(key, message)`:
+Notices that require human action are emitted with `_notify(key, message)`:
 
 1. Print to stderr.
 2. Record `{"ts", "hook": "notice", "key", "message"}` in `audit.log` (only once for the same key and message).
@@ -956,6 +957,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   4. Batches of 200 rows ordered by `rowid`: embed the batch (`"passage: " + content`, normalized), then in one transaction delete those rows from `memories_vec`, insert the new vectors, and set `reembed_cursor` to the last rowid. Print `Re-embedded <done> / <total>` to stderr after each batch.
   5. When no rows remain: set `embed_model`, `embed_dim`, `embed_model_at`; delete `reembed_model` and `reembed_cursor`; clear the `embed_model_mismatch` notice; print `Re-embedded <N> record(s) with <model>.`
   - An interrupted run (Ctrl+C, crash) keeps every finished batch; running `--reembed` again continues from the cursor. Rows saved while it runs are embedded by the restarted server with the configured model.
+  - When the configured port has changed, also check the verified server on its previous port before changing the vectors. The server writes its PID and launch port to `n3mc.port.json` alongside its PID file so the old port can be found if OS socket enumeration is unavailable. Use the port record only for a verified process with the matching PID, and verify the data root through `/health` before sending shutdown. Remove the port record with the PID file. If that server cannot be stopped, report the error and exit 1.
   - `--reembed` is not in the auto-approved permission rules (§4 ②): a human runs it.
 
 > **Why**: the backup procedure saves `n3memory.db` and `config.json` only, so these facts must not live in marker files next to the database (`vec_model.txt`, `fts_punct_cleaned`, `fts_bigram_v1`, as in v1.7.0 and earlier). With marker files, restoring an older backup on the same PC would keep the newer markers, so the bigram fill would be skipped and older records would lose their CJK keyword hits; moving a database built with another model to a new PC would write the configured model into a new `vec_model.txt`, so the mismatch would never be reported. Deleting `vec_model.txt` and running `n3mc-free-codex --repair` does not help either: `--repair` only adds vectors that are missing, so the old vectors would stay and the warning would go silent.
@@ -974,11 +976,12 @@ python -m n3memorycore_free_codex.n3memory --search "keyword" --since 2026-01-01
 
 - Accepted as options on `--search` and `--list`.
 - AND-combines `WHERE timestamp >= ? AND timestamp <= ?` against the existing `timestamp` column. No schema additions. In standalone mode, `--search` applies the same time bounds to supplementary exchanges. Out-of-range chunks are excluded from context, answer evidence, and the character-budget omission count. In connected mode, the client sends the time bounds to the target and displays the target's search results.
-- **Parsing (`_parse_time_bound`)**: accept a date (`2026-11-13`) or an ISO 8601 datetime with `T` or a space between date and time (`2026-11-13T09:00`, `2026-11-13 09:00:00`), with or without an offset (`+09:00`, `Z`). A date-only `since` means 00:00:00 and a date-only `until` means 23:59:59.999999.
+- **Parsing (`_parse_time_bound`)**: accept a date (`2026-11-13`) or an ISO 8601 datetime with `T` or a space between date and time (`2026-11-13T09:00`, `2026-11-13 09:00:00`), with or without an offset (`+09:00`, `Z`). Reject invalid offsets such as `+00:60`. A date-only `since` means 00:00:00 and a date-only `until` means 23:59:59.999999.
 - **Time zone**: a value without an offset (including every date-only value) is read in the **local time zone** of the machine — the same clock as `saved=` in the output — and converted to UTC. A value with an offset is converted to UTC as given. The converted bound is formatted exactly like the stored `timestamp` values (the format `insert_memory` writes, UTC) so the string comparison in SQL is correct. **A value the local time zone cannot be applied to is read as UTC**: on Windows `astimezone()` raises `OSError` before 1970 and near the end of the year 9999 (`--since 1969-01-01`, `--until 9999-12-31`). A value that the time difference moves outside the years 1–9999 becomes `0001-01-01T00:00:00+00:00` or `9999-12-31T23:59:59.999999+00:00`. Uncaught, the CLI ends with a traceback and `/search` returns 500.
 - **Format of the stored `timestamp`**: every record is saved with `datetime.now(timezone.utc).isoformat()` — for example `2026-11-13T01:34:56.123456+00:00` (microseconds, offset `+00:00`, never `Z`). The bounds of `--since` / `--until` are produced with `dt.astimezone(timezone.utc).isoformat()`. SQL compares these values as strings, so another format (a `Z` suffix, no microseconds) would compare wrongly against the rows of an existing DB. A stored value without an offset is read as UTC by `time_decay`; a value that cannot be parsed gives `time_decay` = 1.0.
 - **Unreadable values**: if a bound cannot be parsed (`yesterday`, `2026-13-01`), print one line to stderr (`--since: cannot read 'yesterday' (use 2026-11-13 or 2026-11-13T09:00)`) and exit with status 2 without searching. If `since` is later than `until`, do the same with `--since is later than --until`.
 - Either bound may be specified alone (open-ended range).
+- Apply the same inclusive time bounds when loading replies for similarity reranking and version ordering.
 
 > **⚠️ Why**: do not compare the raw argument string with the UTC timestamps in the DB. In Japan, `--since 2026-11-13` would then drop records saved between 00:00 and 08:59 local time on the 13th (they are on the 12th in UTC) even though `saved=` shows them as the 13th; `yesterday` would be compared as a string without any error; and `2026-01-01 10:00:00` (space) would sort wrongly against the `T`-separated stored values.
 
@@ -1071,21 +1074,26 @@ For a prompt, return recall in the JSON object above. When prompt saving fails a
 
 See [Codex hooks](https://learn.chatgpt.com/docs/hooks) for the host contract.
 
+If prompt-time repair or recall raises an unexpected exception, continue saving the eligible prompt with its original IDs and destination. On recall failure, return a search-unavailable notice in the hook context.
+
+Invalid UTF-8, malformed JSON, and conflicting `session_id` and `thread_id` each get a distinct stderr diagnostic without the input values. These errors exit with status 1 and empty stdout before audit or storage.
+
 ### AGENTS.md guidance
 
-Write the exact block below in `AGENTS.md`. Preserve everything outside it. Store the hashes of shipped blocks in `_KNOWN_BEHAVIOR_MD_HASHES`. Update only a known block. If it was edited by hand, keep it and emit `behavior_md_edited:<hash>`. Bump the marker version when the template changes.
+During source generation, place the block below in the installation checkout's `AGENTS.md`. Preserve everything outside it. Update a prior block only when its contents match a shipped template. Keep hand-edited blocks and tell the user if one needs review. Hook execution and CLI use read or write memory through the data folder. Codex reads the guidance from the project file.
 
 ````markdown
-<!-- n3mc-free-codex-behavior v1 -->
+<!-- n3mc-free-codex-behavior v2 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
 
 ## Fully Automatic Saving
-All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
-`--buffer` manually. Every non-empty user message and Codex response is
-recorded character-for-character; there is no length filter and no skip-pattern
-filter. Make NO acknowledgement when a save succeeds — silence is correct.
+The UserPromptSubmit and Stop hooks save eligible nonblank messages supplied
+by Codex. Honor explicit no-save requests and keep credential-bearing events
+out of memory and the audit log. Fenced code is replaced with `[code omitted]`
+in memory. Do not duplicate a hook save with `--buffer`. Make no
+acknowledgment when a save succeeds.
 
 ## Recalled Memory Context
 Every turn, the UserPromptSubmit hook adds a `# Recalled Memory Context` block
@@ -1153,6 +1161,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 ```
 
 - Prints all records of the given `turn_id` in the same order as Q-A pairs ([user] → [claude], by chunk number within each role when numbering is unambiguous, otherwise by rowid), **without truncating content**. Each record is preceded by a `--- <id> saved=<local time> ---` line, and the output ends with `Total: N records`.
+- Preserve the stored content's line endings, indentation, and tabs in stdout, including mixed CRLF and LF on Windows.
 - Reads our own DB directly (no server needed). If the DB file is missing, print `No DB found at <path>` to stderr and exit with status 1. Leave stdout empty and do not create the DB.
 - The omission line (§5) shows this command for local exchanges. For connected search, it instructs using the connected product CLI with its data root and `--show-turn <turn_id>` or `--recall-thread <turn_id>`.
 
@@ -1174,7 +1183,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
   ],
   "pairs": {"<turn_id>": [{"id": "...", "content": "...", "timestamp": "..."}, ...]},
   "pairs_omitted": {"<turn_id>": <number of chunks omitted due to pair_max_chars>},
-  "search_failed_sources": ["vector", "bigram"]  // present only when at least one search source fails.
+  "search_failed_sources": ["vector", "bigram"],  // present only when at least one search source fails.
+  "pairs_failed": ["<turn_id>"]  // present only when a supplementary exchange lookup fails.
 }
 
 // "weak": true for the weak matches added by the minimum-results fill
@@ -1245,6 +1255,8 @@ After a save request fails because of a communication error or an invalid respon
 
 The standalone server handles `/buffer` synchronously. On HTTP failure, timeout or a 200 response with `status: error`, insert directly into SQLite without a vector. `/repair` later indexes missing vectors. An irrecoverable write reports “Physical save failed. Current memories may be lost.” and records a `save_failed` notice. A successful or duplicate save clears it. In standalone mode, if server preparation fails before capture, report the reason on stderr and attempt the same direct SQLite save. If the `root` in `/health` is empty or is not a valid string, treat the data folder as unverified and do not send save or search requests based on that response. Follow §3 and §4 for connected mode, save refusals, and invalid events.
 
+If `/health` explicitly returns an invalid `root`, mark the server as unverified and send it no request beyond `GET /health`. The legacy process-verification path applies when the response omits `root`.
+
 Exact deduplication compares only within the supplied `turn_id`, or across the DB for an unpaired manual record. Check once before embedding and again inside the `BEGIN IMMEDIATE` write transaction with the 10-second SQLite busy timeout. A duplicate returns `{"status":"skipped","count":0,"reason":"exact_duplicate"}`. Similar but unequal text must be kept. A record count that fails to increase after an INSERT reports an error.
 
 - **[Implementation Specs] _load_vec_extension idempotency**: Loading the sqlite-vec extension twice on the same connection is a no-op — if the extension is already loaded, the load call raises an exception containing "already" or "duplicate" in its message. Catch such exceptions and continue; re-raise all others.
@@ -1303,6 +1315,10 @@ Every [user] and [claude i/N] row recorded for the same conversational turn shar
 If `embed_query` raises an exception (model not loaded, GPU failure, etc.), the search continues with BM25 alone and zero vector candidates. **Because this fallback significantly reduces recall, emit a single `Warning: vector search degraded (embed_query failed: <reason>)` message to stderr** — do not let recall silently degrade.
 
 When vector search, trigram FTS, or bigram FTS fails, include the corresponding `vector`, `trigram`, or `bigram` in the optional `search_failed_sources` field. CLI output and Codex `additionalContext` keep ranked hits from the available sources and identify the failed sources. An empty partial result explicitly describes the available sources. When all sources fail, emit `memory search unavailable`. Record exception details on the server and keep them out of the context sent to Codex.
+
+When a supplementary exchange lookup fails, keep the ranked candidates and carry on looking up other selected exchanges. Report the failed turn IDs in `pairs_failed` and show a partial-exchange notice in the CLI and hook output. For a response with invalid fields or rows, retain usable ranked rows and exchanges in their original order and disclose the missing material. If the response has no usable results because it is malformed, report that search is unavailable. Keep existing memory notices visible.
+
+A save failure after a prompt search, including an unexpected exception or a malformed save acknowledgment, must preserve the recalled context. Use the direct save fallback when the local server does not confirm a save. In connected mode, report the failure in `systemMessage` without a local save.
 
 ### Top-K Chunk-Duplication Cap
 
@@ -1553,7 +1569,7 @@ The last command is a partial run, not a full-suite result. Skipped real-model o
 | Compatibility | The `memories` column names and order match original Free. FTS and vector rowids align. Stored roles, agent, owner, session and turn match the contract. |
 | Hook installation | Idempotent, backs up changed JSON, preserves unrelated hooks, replaces both named Free Codex generations, handles Windows paths with spaces. |
 | Hook input/output | Test the event, ID fallback and conflict, missing IDs, empty text, UTF-8, lone surrogates, chunks, prompt failure message and quiet Stop. |
-| Privacy and audit | Checking no-save and secret payloads precedes audit/lookup; matching replies are skipped. Verify JSONL structure, rotation and no duplicate writes on retry. |
+| Privacy and audit | Check no-save requests and secret payloads before audit and lookup. Skip matching replies. Verify JSONL structure, rotation, expiry of markers and audit receipts, and deduplication on retry. On exclusion-marker read or write failure, return a warning and record `exclusion_write_failed` without the event body when the notice storage is writable. |
 | Connected search and save | Both settings required; warn on partial settings. Match the root before each search/save, ignore code-version differences, test offline and wrong-root behavior, preserve audit, send `/buffer` with host IDs, and exclude local fallback, `/repair` and `/shutdown`. |
 | Safe entry points | Registered commands use isolated Python. A checkout can run its module in place and entry points exclude unrelated working folders from imports. |
 
@@ -1594,9 +1610,6 @@ Embeddings are replaced with deterministic fake vectors built from `zlib.crc32` 
 |---|---|
 | No chunk twice | With `dedupe_pairs=True` a chunk of a record shown under Top matches becomes `_(shown above as [1])_` in the exchange and other chunks keep their text; with `False` the text appears twice |
 | Collapsing identical content | The kept row's `id`, `turn_id`, `session_id`, `agent_name`, `rowid` are the newest record's; `score`, `filter_score`, `cos_sim`, `keyword_relevance` are those of the upper position |
-| `TestNoContextFile` | `--search` does not create `memory_context.md`; `--stop` removes the `@import` of this installation's `CONTEXT_FILE` from AGENTS.md (with backup, keeping CRLF, paths containing spaces, forward or back slashes); does not touch the file when no line matches; deletes the old file and creates the marker; keeps a relative `@../.memory/memory_context.md`, an `@` line pointing at another folder's `memory_context.md`, and `@docs/notes_about_memory_context.md`; removes an `@import` on the first line of a AGENTS.md with a BOM and writes it back with the BOM; a cp932 AGENTS.md stays byte-for-byte unchanged and `--stop` raises no exception |
-| `TestBehaviorMd` | Leaves the file alone when the marker matches; `_KNOWN_BEHAVIOR_MD_HASHES` contains the three hashes `ade0a59b94f59f9a`, `34ed39efe5a3833d` and `5af3c015c06c62c1` (this specification gives only the hashes, not the old bodies, so the test checks that they are in the constant); backs up and replaces a file whose hash is in that constant (the test uses a stand-in old template and adds its hash to the constant; the new file starts with `<!-- n3mc-behavior v3 -->` and contains the Weak Matches section); does not replace a hand-edited file and emits a notice; the notice key contains a hash of the path and the message contains the path; two hand-edited files give two notices; the notice is cleared when the file's first line becomes the current marker |
-| `TestHousekeeping` | `--stop` deletes `turn_id_*.txt` older than 30 days and keeps newer ones; `audit.log` over 50 MB is rotated to `audit.log.1` (size threshold patched for the test) |
 | `TestRepairLocking` | `BUSY_TIMEOUT_SECONDS` is 10; while `/repair` embeds a batch (stand-in model 0.2 s per record), another connection gets `BEGIN IMMEDIATE` within 0.5 s; two repairs started together on the same unindexed rows both end without an error and leave one vector per row; `_start_server` does not use a server whose `/health` reports another folder (`port_conflict`, returns False) |
 | `TestJapaneseFts` | A Japanese sentence without spaces hits a record containing its words; hiragana-only grams are dropped; symbol-only and 2-character queries do not raise |
 | `TestBigramIndex` | `bigram_text('N3MCの設定')` is `N3MC の設 設定`; `記憶` and `PR` hit through the bigram index (and through `hybrid_search`); a failing bigram search keeps the trigram results; `delete_memory` leaves no bigram row; `--repair` fills the bigram rows of an old DB once (two runs, one row per record) |
@@ -1625,7 +1638,9 @@ Test both missing and saved evidence. A shop’s closing day cannot answer its m
 | Hook ownership and Windows paths | Recognize this edition's handlers with quoted paths, unquoted absolute Windows paths, `.exe` entry points and the registered encoded PowerShell form. Replace only owned handlers, keep other products' handlers, and leave malformed settings unchanged. Test registration from a path containing spaces and quote characters. |
 | Encoding and audit | Preserve Japanese and other Unicode text, complete emoji and inline code; remove isolated surrogates before JSON/audit/SQLite writes. Verify the structured audit fields and rotation, opt-out/secret exclusions, failed-write notifications, and retry deduplication for both Codex event entry points. Check that field descriptions and quoted short words remain eligible, and that quoted mixed-case, numeric, symbolic, and long test values still trigger exclusion. |
 
-### Connected mode: `test_connected_mode.py` (no model needed)
+### Connected mode tests (no model needed)
+
+Cover the cases below in `test_codex_hooks.py`, `test_cli_contract.py`, and `test_regressions.py`, or in a dedicated `test_connected_mode.py`. The case names describe coverage and can be implemented as parameterized tests.
 
 The target is a stub HTTP server (or a `TestClient` app) whose `/health` returns a temporary folder as `root`. No real N3MC server and no real data folder are used.
 

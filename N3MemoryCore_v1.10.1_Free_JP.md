@@ -171,6 +171,7 @@ n3mc-free-codex/
 └── .memory/
     ├── n3memory.db
     ├── n3mc.pid
+    ├── n3mc.port.json
     ├── audit.log / audit.log.1
     ├── skip_<sha256>
     ├── server.log / server_start_failed
@@ -392,7 +393,7 @@ CLI は `/health` の応答を次のように判定する（`_health_decision(he
 - **PID ファイルの扱い**: `/health` が応答しないとき、PID ファイルの番号のプロセスが**このフォルダのサーバーだと確かめられたとき（起動中）だけ**、PID ファイルを残したまま `/health` を最大 60 秒（0.5 秒間隔）見て待つ。60 秒たってもまだ起動中なら（初回起動はモデルのダウンロードで 2〜10 分かかる）、**別のサーバーを起動せず、PID ファイルも消さない**。このコマンドはサーバーなしで進め（保存は `_buffer_direct` へ、検索は `_(memory search unavailable: the memory server is still starting)_` を出す）、次のコマンドでまた確かめる。この最大 60 秒の待ちはフックの中で起きるので、`--init` は 2 本のフックを `"timeout": 120` で登録する（§4「フックの制限時間」）。それ以外（番号のプロセスが死んでいる、別のプロセスに使い回されている）は、待たずに PID ファイルを消して起動する。
   - **サーバーが別のポートにいるとき**: 待つ前に、確かめたそのプロセスが、いまの `server_port` 以外のポートで待ち受けていないかを調べる（psutil で、その PID の `LISTEN` の接続）。サーバーが動いている間に利用者が `server_port` を変えると、こうなる。新しいポートの `/health` はずっと答えないので、この確認がないと、コマンドのたびに 60 秒待ち、サーバーはいつまでも起動しない。そうしたポートのうち `/health` がこのフォルダの `root` を返すものに `POST /shutdown`（本文 `{"root": "<自分の HOME_DIR>"}`）を送り、プロセスが終わるのを最大 15 秒待ち、PID ファイルがまだその PID を持っていれば消し、待たずにいまのポートでサーバーを起動する。`/health` が答えないポートや、別の `root` を返すポートには何もしない。PID ファイルの番号でプロセスを止めないことは変わらない。起動中のサーバーはまだどのポートでも待ち受けていないので、上の 60 秒の待ちはそのまま働く。
 - **psutil は必須**: 上の PID ファイルの確かめには psutil が要る。psutil がないと、起動中のサーバーを一度も確かめられず、モデルの読み込み中にコマンドのたびに PID ファイルを消して別のサーバーを起動してしまう（`open(..., 'x')` による防止はこの削除で効かなくなる）。それでも `import psutil` に失敗した場合（壊れたインストール）は、PID ファイルの更新時刻から 60 秒間は PID ファイルのプロセスをすべて「起動中」、それ以降は死んでいるものとして扱う。作られてから 60 秒未満の PID ファイルがある間は、2 つ目のサーバーを決して起動しない。
-人が何かをする必要がある知らせ（`stale_server`、`port_conflict`、`connection_incomplete`、`shared_server_unavailable`、`server_start_failed`、`config_unreadable`、`config_type`、`db_corrupt`、`embed_model_mismatch`、`save_failed`、`behavior_md_edited:<hash>`）は `_notify(key, message)` で出す:
+人が何かをする必要がある知らせ（`stale_server`、`port_conflict`、`connection_incomplete`、`shared_server_unavailable`、`server_start_failed`、`config_unreadable`、`config_type`、`db_corrupt`、`embed_model_mismatch`、`save_failed`、`exclusion_write_failed`）は `_notify(key, message)` で出す:
 
 #### サーバーの起動（`_start_server`）
 
@@ -442,7 +443,7 @@ CLI は `/health` の応答を次のように判定する（`_health_decision(he
 
 #### 知らせ（`_notify`）
 
-人が何かをする必要がある知らせ（`stale_server`、`port_conflict`、`server_start_failed`、`config_unreadable`、`config_type`、`db_corrupt`、`behavior_md_edited:<hash>`）は `_notify(key, message)` で出す:
+人が何かをする必要がある知らせは `_notify(key, message)` で出す:
 
 1. stderr に出す。
 2. `audit.log` に `{"ts", "hook": "notice", "key", "message"}` を記録する（同じ key・同じ文面は 1 回だけ）。
@@ -950,6 +951,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   4. `rowid` の順に 200 行ずつ：その行を埋め込み（`"passage: " + content`、正規化）、1 つのトランザクションで、その行を `memories_vec` から消し、新しいベクトルを入れ、`reembed_cursor` を最後の rowid にする。1 回ごとに stderr に `Re-embedded <done> / <total>` を出す。
   5. 行が残っていなければ：`embed_model`、`embed_dim`、`embed_model_at` を書き、`reembed_model` と `reembed_cursor` を消し、知らせ `embed_model_mismatch` を消し、`Re-embedded <N> record(s) with <model>.` を出す。
   - 途中で止まっても（Ctrl+C、異常終了）、終わった回の分は残る。もう一度 `--reembed` を実行すれば、続きから行う。実行中に保存された行は、起動し直したサーバーが設定のモデルで埋め込む。
+  - 設定のポートを変更した場合は、ベクトルの変更前に、確認済みの自分のサーバーが旧ポートで稼働しているかも確認する。OS から待受ポートを取得できない場合に備えて、サーバーは PID と起動時のポートを PID ファイルと同じ場所の `n3mc.port.json` に記録する。記録は PID が一致する検証済みプロセスにだけ使い、停止要求の前に `/health` でデータの場所を確認する。ポートの記録は PID ファイルと一緒に削除する。そのサーバーを停止できなければ、エラーを報告して終了コード 1 で終わる。
   - `--reembed` は自動許可の規則（§4 ②）に入れない：人が実行するものである。
 
 > **理由**：バックアップの手順で保存するのは `n3memory.db` と `config.json` だけなので、これらの情報をデータベースの隣の印のファイル（v1.7.0 以前の `vec_model.txt`、`fts_punct_cleaned`、`fts_bigram_v1`）に置いてはならない。印のファイルだと、同じ PC で古いバックアップを戻すと新しい印が残るので、バイグラムの埋め込みが行われず、古い記録の CJK のキーワード検索が当たらなくなる。別のモデルで作ったデータベースを新しい PC に移すと、設定のモデル名が新しい `vec_model.txt` に書かれ、食い違いが知らされない。「`vec_model.txt` を消して `n3mc-free-codex --repair` を実行する」でも直らない。`--repair` は欠けたベクトルを足すだけなので、古いベクトルは残り、警告だけが消える。
@@ -968,11 +970,12 @@ python -m n3memorycore_free_codex.n3memory --search "キーワード" --since 20
 
 - `--search` および `--list` のオプションとして受け付ける。
 - 既存の `timestamp` 列に対し `WHERE timestamp >= ? AND timestamp <= ?` を AND 結合する。新規スキーマ追加なし。単独運用の `--search` では、補足の往復にも同じ日時範囲を適用します。範囲外のチャンクは文脈・回答根拠・文字数上限による省略件数に含めません。接続運用では日時条件を接続先へ送り、接続先の検索結果を表示します。
-- **解釈（`_parse_time_bound`）**: 日付（`2026-11-13`）、または日付と時刻の間が `T` か空白の ISO 8601 の日時（`2026-11-13T09:00`、`2026-11-13 09:00:00`）を受け付ける。オフセット（`+09:00`、`Z`）はあってもなくてもよい。日付だけの `since` は 00:00:00、日付だけの `until` は 23:59:59.999999 とする。
+- **解釈（`_parse_time_bound`）**: 日付（`2026-11-13`）、または日付と時刻の間が `T` か空白の ISO 8601 の日時（`2026-11-13T09:00`、`2026-11-13 09:00:00`）を受け付ける。オフセット（`+09:00`、`Z`）はあってもなくてもよい。`+00:60` のような不正なオフセットは拒否する。日付だけの `since` は 00:00:00、日付だけの `until` は 23:59:59.999999 とする。
 - **タイムゾーン**: オフセットのない値（日付だけの値はすべてこれ）は、そのマシンの**ローカルタイムゾーン** — 出力の `saved=` と同じ時計 — で読み、UTC に変換する。オフセットのある値は、そのオフセットのまま UTC に変換する。変換した境界は、保存されている `timestamp` の値（`insert_memory` が書く形式、UTC）とまったく同じ形式にそろえるので、SQL の文字列比較が正しくなる。**ローカルタイムゾーンを当てられない値は UTC として読む**: Windows の `astimezone()` は 1970 年より前と 9999 年の終わり近くで `OSError` を投げる（`--since 1969-01-01`、`--until 9999-12-31`）。時差で 1〜9999 年の外に出る値は、`0001-01-01T00:00:00+00:00` か `9999-12-31T23:59:59.999999+00:00` にする。捕まえないと、CLI はトレースバックで終わり、`/search` は 500 になる。
 - **保存する `timestamp` の書式**: すべての記録は `datetime.now(timezone.utc).isoformat()` で保存する。例: `2026-11-13T01:34:56.123456+00:00`（マイクロ秒つき、オフセットは `+00:00`。`Z` にはしない）。`--since` / `--until` の境界は `dt.astimezone(timezone.utc).isoformat()` で作る。SQL はこれらを文字列として比べるので、別の書式（`Z` で終わる、マイクロ秒がない）にすると、既存の DB の行との比較が狂う。保存された値にオフセットがなければ、`time_decay` は UTC として読む。読めない値では、`time_decay` は 1.0 になる。
 - **読めない値**: 境界を解釈できない場合（`yesterday`、`2026-13-01`）は、stderr に 1 行（`--since: cannot read 'yesterday' (use 2026-11-13 or 2026-11-13T09:00)`）出し、検索せずに終了ステータス 2 で終わる。`since` が `until` より後のときも、`--since is later than --until` で同じようにする。
 - 片方のみの指定（範囲を片開きにする）も可能。
+- 応答の類似度による順位付けと版の新旧判定に使う応答にも、検索と同じ日時範囲（両端を含む）を適用する。
 
 > **⚠️ 理由**: 引数の文字列をそのまま DB の UTC のタイムスタンプと比べてはならない。そうすると、日本では `--since 2026-11-13` が、13 日のローカル時刻 00:00〜08:59 に保存された記録（UTC では 12 日）を落とす（`saved=` には 13 日と出ているのに）。`yesterday` はエラーにならず文字列として比べられ、`2026-01-01 10:00:00`（空白区切り）は `T` 区切りで保存された値との並びが正しくならない。
 
@@ -1065,21 +1068,26 @@ Stop フックは、30日より古い監査の受け取り印と除外の目印�
 
 ホスト仕様は [Codexのフック](https://learn.chatgpt.com/docs/hooks) を参照してください。
 
+発言時の索引修復や検索で予期しない例外が起きても、保存対象の発言は元の ID と保存先で記録を続ける。検索に失敗した場合はフックのコンテキストに検索不能を表示する。
+
+不正な UTF-8、壊れた JSON、`session_id` と `thread_id` の不一致は、それぞれ入力値を含まない理由を標準エラーに出します。監査・保存の前に、標準出力を空にして終了コード 1 を返します。
+
 ### AGENTS.md の行動指針
 
-`AGENTS.md` に下の囲みをそのまま書く。囲みの外は保持する。`_KNOWN_BEHAVIOR_MD_HASHES` には出荷した各版の囲みのハッシュを入れる。既知の囲みだけを更新し、手で直された囲みは上書きせず `behavior_md_edited:<hash>` の知らせを出す。本文を変えたときは版の印も更新する。
+ソース生成時に、インストール先の `AGENTS.md` に下の囲みをそのまま書く。囲みの外は保持する。既存の囲みは配布済みのひな形と内容が一致する場合に更新する。手で直された囲みは保持し、確認が必要な場合は利用者に知らせる。フックと CLI はデータフォルダを通じて記憶を読み書きし、Codex がプロジェクトのファイルから行動指針を読む。
 
 ````markdown
-<!-- n3mc-free-codex-behavior v1 -->
+<!-- n3mc-free-codex-behavior v2 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
 
 ## Fully Automatic Saving
-All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
-`--buffer` manually. Every non-empty user message and Codex response is
-recorded character-for-character; there is no length filter and no skip-pattern
-filter. Make NO acknowledgement when a save succeeds — silence is correct.
+The UserPromptSubmit and Stop hooks save eligible nonblank messages supplied
+by Codex. Honor explicit no-save requests and keep credential-bearing events
+out of memory and the audit log. Fenced code is replaced with `[code omitted]`
+in memory. Do not duplicate a hook save with `--buffer`. Make no
+acknowledgment when a save succeeds.
 
 ## Recalled Memory Context
 Every turn, the UserPromptSubmit hook adds a `# Recalled Memory Context` block
@@ -1147,6 +1155,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 ```
 
 - 指定した `turn_id` の全レコードを、Q-A ペアと同じ並び（[user] → [claude]、各ロール内は番号が明確ならチャンク番号順、それ以外は rowid 順）で、**content を切り詰めずに**出す。各レコードの前に `--- <id> saved=<ローカル時刻> ---` の行を置き、最後に `Total: N records`。
+- 保存済み本文の改行、インデント、タブを標準出力にそのまま出す。Windows で CRLF と LF が混在していても保持する。
 - 自分の DB を直接読む（サーバー不要）。DB ファイルがなければ、標準エラーに `No DB found at <path>` を出して終了コード 1 を返す。標準出力は空のままとし、DB は作らない。
 - ローカルの往復が `pair_max_chars` で切れた場合は、省略の行（§5）にこのコマンドが表示されます。接続運用では、接続先製品のCLIとデータルートを使い `--show-turn <turn_id>` または `--recall-thread <turn_id>` で読むよう案内します。
 
@@ -1168,7 +1177,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
   ],
   "pairs": {"<turn_id>": [{"id": "...", "content": "...", "timestamp": "..."}, ...]},
   "pairs_omitted": {"<turn_id>": <pair_max_chars で省略した分割の数>},
-  "search_failed_sources": ["vector", "bigram"]  // 失敗した検索経路がある場合だけ入る。
+  "search_failed_sources": ["vector", "bigram"],  // 失敗した検索経路がある場合だけ入る。
+  "pairs_failed": ["<turn_id>"]  // 補足の往復の取得に失敗した場合だけ入る。
 }
 
 // "weak": 最低件数の補充で足した弱い候補は true（§5「検索結果の絞り込みと
@@ -1238,6 +1248,8 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 単独運用の `/buffer` は同期保存です。HTTPの失敗、時間切れ、または200で `status: error` が返った場合、埋め込みなしでローカルSQLiteへ直接保存し、次の `/repair` で補います。復旧できない書き込み失敗では「Physical save failed. Current memories may be lost.」を報告し、`save_failed` 通知を記録します。正常保存または重複判定で通知を解除します。 単独運用で保存前の常駐サーバー準備に失敗した場合は、標準エラーに理由を出し、同じ直接保存を試みます。`/health` の `root` が空または有効な文字列でない場合は、データフォルダを確認できない応答として扱い、その応答を根拠に保存や検索を要求しません。保存拒否や不正なイベントの扱い、接続運用時にローカルへ退避しない方針は§3・§4に従います。
 
+`/health` が明示的に不正な `root` を返した場合は、フォルダを確認できない応答として扱い、`GET /health` 以外の要求を送りません。旧版サーバーをプロセス情報から確認する手順は、応答に `root` フィールドがない場合に適用します。
+
 完全一致の重複は指定 `turn_id` の中で確認し、手動でターンがない記録ではDB全体から確認します。埋め込み前と、10秒のSQLite待機時間を使う `BEGIN IMMEDIATE` 内で再確認します。重複は `{"status":"skipped","count":0,"reason":"exact_duplicate"}` です。似ていても異なる本文は残します。INSERT後に記録数が増えなければエラーにします。
 
 - **【実装仕様】_load_vec_extension 冪等性**: 同一コネクションで sqlite-vec 拡張を2回ロードしても副作用はない。拡張がすでにロード済みの場合、ロード呼び出しは "already" または "duplicate" を含む例外を発生させる。そのような例外はキャッチして続行し、それ以外の例外は再スローする。
@@ -1296,6 +1308,10 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 `embed_query` が例外を投げた場合（モデル未ロード・GPU 障害等）、ベクトル候補ゼロのまま BM25 のみで検索を続行する。**ただしこのフォールバックは精度が著しく低下するため、stderr に `Warning: vector search degraded (embed_query failed: <reason>)` を 1 回出力する**。サイレントに精度劣化させない。
 
 ベクトル検索・trigram FTS・bigram FTS のいずれかが失敗した場合、応答の `search_failed_sources` に該当する `vector`・`trigram`・`bigram` を入れます。CLI と Codex の `additionalContext` では、利用できた検索経路の候補を順位付きで保持し、失敗した経路を知らせます。候補がゼロ件なら、利用できた経路に限って該当なしと表示します。全経路が失敗したら `memory search unavailable` を返します。例外の詳細はサーバー側に記録し、Codex に渡す結果には含めません。
+
+補足の往復の取得に失敗した場合は、順位付きの候補を保持して、選ばれたほかの往復の取得を続けます。失敗したターン ID は `pairs_failed` に入れ、CLI とフックの出力で補足の一部を取得できなかったと知らせます。応答に不正なフィールドや行が混じる場合は、利用できる順位付き候補と往復を元の順序で保持し、欠落を知らせます。不正な応答に利用できる結果がない場合は検索不能と表示します。既存の記憶通知も表示します。
+
+発言の検索後に保存が失敗した場合は、予期しない例外や不正な保存応答でも、取得済みの検索結果を保持します。ローカルサーバーが保存を確認できなかった場合は、DBへの直接保存に切り替えます。接続モードではローカル保存を行わず、失敗を `systemMessage` に入れます。
 
 ### Top-K のチャンク重複対策
 
@@ -1545,7 +1561,7 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | 互換性 | `memories` の列名と順序が本体Freeと一致し、FTS・ベクトルのrowidがそろう。役割・エージェント・所有者・セッション・ターンを仕様どおりに保存。 |
 | フック登録 | 冪等、変更時はバックアップ、他フックを保持し、旧Free Codex版を置換。空白を含むWindowsパスでも動く。 |
 | フック入出力 | イベント、ID代替・不一致・欠落、空本文、UTF-8、孤立サロゲート、分割、保存失敗通知、正常Stop時の無出力。 |
-| 保存拒否と監査 | 保存拒否・秘密判定が監査・検索に先行し、同じターンの応答も除外。JSONLの形式、ローテーションと再試行時の重複防止を確認。 |
+| 保存拒否と監査 | 監査・検索に先立って保存拒否と認証情報を判定し、該当する応答も除外する。JSONL の形式、ローテーション、除外印と監査受領印の期限切れ、再試行時の重複防止を確認する。除外印の読み書きに失敗した場合は警告を返し、通知先に書き込めるときは本文を含めず `exclusion_write_failed` を記録する。 |
 | 接続 | 2設定が必要。ルートを検証しコード版の違いを許容。片側だけの設定は通知する。検索・保存ごとに接続先を検証し、停止中・別ルートでも監査を残す。`/buffer` にフックIDを送り、ローカルDBへの退避、`/repair`・`/shutdown` は行わない。 |
 | 安全な入口 | 登録コマンドはPythonを隔離モードで起動。ソースフォルダでも起動でき、別の作業フォルダの同名モジュールを読み込まない。 |
 
@@ -1587,9 +1603,6 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 |---|---|
 | 往復の重複 | `dedupe_pairs=True` で、Top matches に出た記録の分割は往復の中で `_(shown above as [1])_` になり、ほかの分割は本文のまま。`False` では本文が 2 回出る |
 | 同じ content の集約 | 残る行の `id`・`turn_id`・`session_id`・`agent_name`・`rowid` は新しい記録のもの、`score`・`filter_score`・`cos_sim`・`keyword_relevance` は上の位置の行のもの |
-| `TestNoContextFile` | `--search` が `memory_context.md` を作らない、`--stop` が AGENTS.md からこのインストールの `CONTEXT_FILE` の `@import` を取り除く（控えあり・CRLF のまま・空白を含むパス・スラッシュでもバックスラッシュでも）、該当行がなければ触れない、旧ファイルを消してマーカーを作る、相対の `@../.memory/memory_context.md`、ほかのフォルダの `memory_context.md` を指す `@` の行、`@docs/notes_about_memory_context.md` は残す、BOM 付きの AGENTS.md の 1 行目の `@import` を取り除き BOM を付けたまま書き戻す、cp932 の AGENTS.md はバイト単位で変わらず `--stop` は例外にならない |
-| `TestBehaviorMd` | 目印が同じなら触れない、`_KNOWN_BEHAVIOR_MD_HASHES` に `ade0a59b94f59f9a`・`34ed39efe5a3833d`・`5af3c015c06c62c1` の 3 つが入っている（この指示書にあるのはハッシュだけで、過去のひな形の本文はないので、定数に入っていることを確かめる）、ハッシュがその定数にあるファイルなら控えを取って置き換える（テストでは、代わりの古いひな形を使い、そのハッシュを定数に足す。新しいファイルの 1 行目は `<!-- n3mc-behavior v3 -->` で、Weak Matches の節がある）、手で編集したものは置き換えず知らせを出す、知らせのキーにパスのハッシュが入り、メッセージにパスが入る、手で編集したファイルが 2 つあれば知らせも 2 つ、ファイルの 1 行目が今の目印になったら知らせが消える |
-| `TestHousekeeping` | `--stop` が 30 日より古い `turn_id_*.txt` を消し、新しいものは残す、50 MB を超えた `audit.log` を `audit.log.1` にローテーションする（テストではサイズのしきい値を差し替える） |
 | `TestRepairLocking` | `BUSY_TIMEOUT_SECONDS` は 10。`/repair` がバッチを埋め込んでいる間（1 件 0.2 秒の代役のモデル）に、別の接続が 0.5 秒以内に `BEGIN IMMEDIATE` を取れる。同じ未インデックスの行に対して 2 つの修復を同時に動かしても、どちらもエラーなく終わり、どの行もベクトルは 1 つだけ残る。`_start_server` は、`/health` が別のフォルダを返すサーバーを使わない（`port_conflict`、False を返す） |
 | `TestJapaneseFts` | 空白のない日本語の文が、その語を含む記録に当たる。ひらがなだけの 3 文字を捨てる。記号だけ・2 文字だけの質問で例外にならない |
 | `TestBigramIndex` | `bigram_text('N3MCの設定')` が `N3MC の設 設定`。`記憶` と `PR` がバイグラムの索引で（`hybrid_search` でも）当たる。バイグラムの検索が失敗しても trigram の結果が残る。`delete_memory` のあとバイグラムの行が残らない。`--repair` が古い DB のバイグラムの行を 1 回だけ埋める（2 回動かしても 1 記録 1 行） |
@@ -1618,7 +1631,9 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | フック所有判定とWindowsパス | 引用されたパス、引用符なしのWindows絶対パス、`.exe` の入口、登録時のPowerShellエンコード形式で本版のハンドラーを識別する。自分のハンドラーだけを置換し、他製品を残し、不正な設定を変更しない。空白・引用符を含むパスでも登録を確認する。 |
 | 文字コードと監査 | 日本語などのUnicode、完全な絵文字、インラインコードを保持し、孤立サロゲートはJSON・監査・SQLiteへ書く前に除去する。構造化監査の項目・ローテーション、保存拒否／秘密情報の除外、書込み失敗通知、再試行の重複防止をCodexの両イベント入口で確認する。項目の説明や引用符で囲まれた短い普通の語が保存対象に残り、大文字と小文字の混在・数字・記号・長い英字列を含む引用値は除外されることを確認する。 |
 
-### つなぐ形: `test_connected_mode.py`（モデル不要）
+### 接続モードの試験（モデル不要）
+
+以下のケースを `test_codex_hooks.py`、`test_cli_contract.py`、`test_regressions.py`、または専用の `test_connected_mode.py` で検証する。表のケース名は検証内容を示す。パラメーター化した試験でまとめて検証してもよい。
 
 つなぎ先は、`/health` が一時フォルダを `root` として返す偽の HTTP サーバー(または `TestClient` のアプリ)にする。本物の N3MC のサーバーと本物のデータフォルダは使わない。
 

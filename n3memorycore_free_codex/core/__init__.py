@@ -1,1 +1,1 @@
-"""SQLite storage, embeddings, and hybrid search."""
+"""SQLite storage and retrieval."""

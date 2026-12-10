@@ -116,7 +116,7 @@ User's message
 
 Powered by Codex's hook system. Everything happens automatically — no user action required.
 
-- **What is saved** — every message you send and every reply of Codex, as written (except a turn in which you asked not to save, and a turn that contains a secret-looking value such as an API key). A fenced code block is saved as `[code omitted]`: N3MC remembers what was said and decided, and the code is in your project's files. Input that Codex itself injects (task notifications, agent messages, system reminders) is not saved.
+- **What is saved** — eligible nonblank messages that Codex sends to the UserPromptSubmit and Stop hooks. An explicit no-save request or a detected credential in the prompt suppresses both sides of that turn. A credential detected only in the reply suppresses the reply. Fenced code is stored as `[code omitted]` in memory.
 - **What is recalled** — with every message, the hook searches the memory and adds the related records to Codex's context, before Codex reads your message.
 
 ### Three scenes
@@ -228,7 +228,7 @@ To use another embedding model, set it in `config.json` and run `n3mc-free-codex
 An AI that remembers you is convenient, but it is natural to ask where those memories are kept. N3MemoryCore keeps them in one place you control: a folder on your own PC.
 
 - **One local file** — Every memory is stored in a single SQLite file, `~/.n3mc-free-codex/.memory/n3memory.db`. There is no N3MC account and no N3MC cloud service. To move it, set `N3MC_FREE_CODEX_HOME` (see [Optional: change where data lives](#optional-change-where-data-lives)).
-- **The raw input is kept next to it** — `~/.n3mc-free-codex/.memory/audit.log` holds the raw text of every hook call (your messages and Codex's replies, code blocks included). It is rotated at 50 MB, and `n3mc-free-codex --list` does not show it. Treat it as private data, like the database.
+- **The audit log is kept next to it** — `~/.n3mc-free-codex/.memory/audit.log` keeps eligible hook events, including fenced code. It rotates at 50 MB. Treat the audit log as private data, like the database.
 - **Search runs on your PC** — The embedding model and the search run locally. N3MC's server listens only on `127.0.0.1` and rejects requests for any other host name, so other machines on your network cannot reach it.
 - **No telemetry** — N3MC sends no usage data anywhere. The code is open, so you can check this yourself.
 - **You can see and remove everything** — `n3mc-free-codex --list` shows what is stored. Deleting `~/.n3mc-free-codex/` removes all of it (see [Uninstall](#uninstall)). Backing up is one command that saves two files (see [Backup and restore](#backup-and-restore)).

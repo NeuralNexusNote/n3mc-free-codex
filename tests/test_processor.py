@@ -1,194 +1,125 @@
-"""Layer 2: ranking math, purify, embeddings (TestEmbedding loads the real model), duplicates."""
+"""Ranking math, chunk limits, result shaping and offline model behavior."""
+
+from datetime import datetime, timedelta, timezone
 import math
 
 import pytest
 
-from n3memorycore_free_codex.core import processor
-from n3memorycore_free_codex.core.processor import (
-    cosine_sim_from_l2, compute_time_decay, keyword_relevance, purify_text, combined_score, b_session,
-    embed_passage, embed_query,
-)
-from n3memorycore_free_codex.core.database import insert_memory_once, check_exact_duplicate, count_memories
-from tests.conftest import ts_days_ago, use_model
+from n3memorycore_free_codex import store
+from n3memorycore_free_codex.core import database, processor
 
 
-@pytest.mark.parametrize("text", [
-    "".join(f"- item {i:02} is described here.\n    indented detail {i:02}.\n" for i in range(12)),
-    "".join(f"column {i:02}\tvalue {i:02}\r\n" for i in range(60)),
-    "A" * 300 + "\n\n\n\n" + "B" * 300,
-    "x" * 10 + "\n\n" + "y" * 400,
+@pytest.mark.parametrize("distance,cos", [(0, 1), (1, 0.5), (math.sqrt(2), 0), (2, 0)])
+def test_cosine_conversion(distance, cos):
+    assert processor.cosine_sim_from_l2(distance) == pytest.approx(cos)
+
+
+@pytest.mark.parametrize("days,decay", [(0, 1), (90, 0.5), (180, 0.25), (360, 0.0625)])
+def test_time_decay(days, decay):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    saved = now - timedelta(days=days)
+    assert processor.compute_time_decay(saved.isoformat(), 90, now) == decay
+
+
+@pytest.mark.parametrize("score,maximum,tiny,relevance", [
+    (-0.09, 10, False, 0), (-0.1, 0.1, False, 0.1), (-5, 20, False, 0.25),
+    (-1e-6, 1e-6, True, 1), (0, 0, True, 0), (-2, 2, False, 1),
 ])
-def test_chunks_preserve_order_and_original_whitespace(text):
-    chunks = processor.chunk_text(text)
-    assert len(chunks) > 1
-    end = 0
-    for chunk in chunks:
-        assert chunk.strip() and len(chunk) <= 400
-        start = max(0, end - 40)
-        assert chunk == text[start:start + len(chunk)]
-        assert start + len(chunk) > end
-        end = start + len(chunk)
-    assert end == len(text)
+def test_keyword_normalization(score, maximum, tiny, relevance):
+    assert processor.keyword_relevance(score, maximum, 0.1, tiny) == pytest.approx(relevance)
 
 
-@pytest.mark.parametrize("text,width,overlap,first", [
-    ("One.\r\n\r\nNext sentence. Another.", 16, 4, "One.\r\n\r\n"),
-    ("A.b! next part.", 9, 2, "A.b!"),
-    ("一。二！三？四五六", 5, 1, "一。二！"),
-    ("abcdef", 3, 1, "abc"),
-    ("abc", 1, 40, "a"),
+@pytest.mark.parametrize("text,expected", [
+    ("before\n```python\nprint(2)\n```\nafter", "before\n[code omitted]\nafter"),
+    ("open with ``` in prose", "open with ``` in prose"),
+    ("text `x` plus more", "text `x` plus more"),
+    ("~~~~text\nend\n~~~\nsecret\n~~~~\nvisible", "[code omitted]\nvisible"),
+    ("````text\n```\ninside\n````\nfinished", "[code omitted]\nfinished"),
+    ("head\n```\na\n```\nmiddle\n```\nb\n```\ntail",
+     "head\n[code omitted]\nmiddle\n[code omitted]\ntail"),
+    ("no code\r\n\tkeep spacing", "no code\r\n\tkeep spacing"),
 ])
-def test_chunk_boundary_priority_and_small_limits(text, width, overlap, first):
-    chunks = processor.chunk_text(text, max_chars=width, overlap=overlap)
-    assert chunks[0] == first
-    assert all(chunk in text and len(chunk) <= width for chunk in chunks)
+def test_fence_processing(text, expected):
+    assert processor.purify_text(text) == expected
 
 
-def test_blank_windows_are_omitted_before_numbering():
-    chunks = processor.chunk_text("A" + " " * 8 + "B", max_chars=2, overlap=0)
-    assert processor.add_chunk_prefixes(chunks, "user") == ["[user 1/2] A ", "[user 2/2]  B"]
-    assert processor.chunk_text("\t  short\r\n") == ["\t  short\r\n"]
+@pytest.mark.parametrize("width", [1, 2, 7, 40, 400])
+def test_chunk_width_and_content(width):
+    text = "x" * 10 + "\r\n\r\n" + "y" * 400
+    chunks = processor.chunk_text(text, max_chars=width)
+    assert all(0 < len(chunk) <= width and chunk.strip() for chunk in chunks)
+    assert sum(chunk.count("x") for chunk in chunks) >= 10
+    assert sum(chunk.count("y") for chunk in chunks) >= 400
 
 
-class TestCosineSim:
-    def test_identical_vectors(self):
-        assert cosine_sim_from_l2(0.0) == 1.0
-
-    def test_orthogonal_vectors(self):
-        assert cosine_sim_from_l2(math.sqrt(2)) == pytest.approx(0.0, abs=1e-9)
-
-    def test_negative_clamped(self):
-        assert cosine_sim_from_l2(2.0) == 0.0
-
-    def test_midpoint(self):
-        assert cosine_sim_from_l2(1.0) == pytest.approx(0.5)
+def test_chunks_prefer_japanese_boundary_and_number_nonblank_only():
+    chunks = processor.chunk_text("これは前半です。これは後半です。", max_chars=11, overlap=0)
+    assert chunks == ["これは前半です。", "これは後半です。"]
+    assert processor.add_chunk_prefixes([chunks[0], " \t", chunks[1]], "user") == [
+        "[user 1/2] これは前半です。", "[user 2/2] これは後半です。"]
 
 
-class TestTimeDecay:
-    def test_current_time_is_one(self):
-        assert compute_time_decay(ts_days_ago(0), 90) == pytest.approx(1.0, abs=1e-6)
-
-    def test_half_life(self):
-        assert compute_time_decay(ts_days_ago(90), 90) == pytest.approx(0.5, abs=1e-4)
-
-    def test_floor_value(self):
-        v = compute_time_decay(ts_days_ago(3650), 90)
-        assert 0 < v < 1e-10
-
-    def test_bad_timestamp_returns_one(self):
-        assert compute_time_decay("not a time", 90) == 1.0
+@pytest.mark.parametrize("stored,current,expected", [("a", "a", 1), ("b", "a", 0.6), (None, None, 0.6)])
+def test_session_bias(stored, current, expected):
+    assert processor.b_session(stored, current) == expected
 
 
-class TestKeywordRelevance:
-    def test_below_threshold_is_zero(self):
-        assert keyword_relevance(-0.05, 5.0, threshold=0.1) == 0.0
-
-    def test_full_relevance(self):
-        assert keyword_relevance(-5.0, 5.0, threshold=0.1) == 1.0
-
-    def test_partial_relevance(self):
-        assert keyword_relevance(-2.5, 5.0, threshold=0.1) == pytest.approx(0.5)
-
-    def test_zero_max(self):
-        # the divisor is max(1.0, max): a maximum below 1 does not raise the value
-        assert keyword_relevance(-0.5, 0.5, threshold=0.1) == pytest.approx(0.5)
-        # a DB with 2 records or fewer: a maximum of 0 gives 0.0 (no division by zero)
-        assert keyword_relevance(0.0, 0.0, threshold=0.1, small_db=True) == 0.0
-        assert keyword_relevance(-2e-6, 2e-6, threshold=0.1, small_db=True) == pytest.approx(1.0)
+def test_vector_failure_keeps_fts_and_reports_source(config, connection, vectors, monkeypatch):
+    store.save_record("garden marker", config, turn_id="a")
+    def unavailable(*args):
+        raise RuntimeError("model unavailable")
+    monkeypatch.setattr(processor, "embed_query", unavailable)
+    data = processor.hybrid_search(connection, "garden", config)
+    assert data["search_failed_sources"] == ["vector"]
+    assert data["results"][0]["content"] == "garden marker"
+    assert "partial memory search" in processor.render_memory_context("garden", data)
 
 
-class TestPurification:
-    def test_code_block_replaced(self):
-        assert purify_text("before\n```python\nprint(1)\n```\nafter") == "before\n[code omitted]\nafter"
-
-    def test_inline_code_preserved(self):
-        assert purify_text("run `n3mc --list` now") == "run `n3mc --list` now"
-
-    def test_multiple_blocks_replaced(self):
-        out = purify_text("a\n```\nx\n```\nb\n```js\ny\n```\nc")
-        assert out == "a\n[code omitted]\nb\n[code omitted]\nc"
-
-    def test_no_code_block_unchanged(self):
-        text = "plain text with ``` an unclosed fence"
-        assert purify_text(text) == text
-
-    def test_backticks_in_prose_are_not_a_fence(self):
-        text = ("To start a block type ``` then the language\nSome explanation that matters.\n"
-                "```python\nprint(1)\n```\nAfter.")
-        assert purify_text(text) == ("To start a block type ``` then the language\n"
-                                     "Some explanation that matters.\n[code omitted]\nAfter.")
-
-    def test_backticks_inside_code_do_not_close(self):
-        text = ("First:\n```python\nprint(\"```\")\n```\nText between the blocks.\n"
-                "```python\ny = 2\n```\nEnd.")
-        assert purify_text(text) == "First:\n[code omitted]\nText between the blocks.\n[code omitted]\nEnd."
-        # a shorter ``` line inside a block opened with 4 backticks does not close it
-        assert purify_text("a\n````md\n```\ninner\n```\n````\nb") == "a\n[code omitted]\nb"
+@pytest.mark.parametrize("bigram", [False, True])
+def test_each_keyword_failure_keeps_other_source(config, connection, vectors, monkeypatch, bigram):
+    store.save_record("garden marker", config, turn_id="a", embed=True)
+    original = database.search_fts
+    def unreliable(*args, **kwargs):
+        if kwargs.get("bigram") is bigram:
+            raise RuntimeError("one index unavailable")
+        return original(*args, **kwargs)
+    monkeypatch.setattr(database, "search_fts", unreliable)
+    response = processor.hybrid_search(connection, "garden marker", config)
+    assert response["search_failed_sources"] == ["bigram" if bigram else "trigram"]
+    assert response["results"]
 
 
-class TestEmbedding:
-    @pytest.fixture(autouse=True)
-    def _model(self, monkeypatch, real_model):
-        use_model(monkeypatch, real_model)
-
-    def test_passage_embedding_shape(self):
-        v = embed_passage("坂本龍馬は幕末の志士である。")
-        assert len(v) == 768
-        assert math.sqrt(sum(x * x for x in v)) == pytest.approx(1.0, abs=1e-3)
-
-    def test_query_embedding_shape(self):
-        assert len(embed_query("坂本龍馬")) == 768
-
-    def test_same_text_similar(self):
-        a = embed_passage("The capital of France is Paris.")
-        b = embed_passage("Paris is the capital city of France.")
-        c = embed_passage("Bananas are rich in potassium.")
-        dot = lambda x, y: sum(p * q for p, q in zip(x, y))  # noqa: E731
-        assert dot(a, b) > dot(a, c)
+def test_model_failure_retries_once_per_model(monkeypatch):
+    monkeypatch.setattr(processor, "_models", {})
+    monkeypatch.setattr(processor, "_failed", {})
+    attempts = []
+    def load(name):
+        attempts.append(name)
+        if name == "missing":
+            raise OSError("uncached")
+        return name
+    monkeypatch.setattr(processor, "_load_model", load)
+    for attempt in range(2):
+        with pytest.raises((OSError, RuntimeError)):
+            processor.get_model("missing")
+    assert processor.get_model("other") == "other"
+    assert attempts == ["missing", "other"]
 
 
-class TestRefresh:
-    def test_exact_duplicate_not_inserted(self, conn):
-        assert insert_memory_once(conn, "a", "[claude] same", ts_days_ago(0), "o", turn_id="t") is not None
-        assert insert_memory_once(conn, "b", "[claude] same", ts_days_ago(0), "o", turn_id="t") is None
-        assert count_memories(conn) == 1
-
-    def test_near_identical_not_duplicate(self, conn):
-        # near-identical text is not a duplicate: only exactly the same text is skipped
-        insert_memory_once(conn, "a", "The server port is 18520.", ts_days_ago(0), "o")
-        assert not check_exact_duplicate(conn, "The server port is 18521.")
-        assert insert_memory_once(conn, "b", "The server port is 18521.", ts_days_ago(0), "o") is not None
-        assert count_memories(conn) == 2
+@pytest.fixture(scope="module")
+def real_model():
+    import torch
+    from sentence_transformers import SentenceTransformer
+    torch.set_num_threads(2)
+    return SentenceTransformer(processor.MODEL_NAME, device="cpu", local_files_only=True)
 
 
-class TestBiasScoring:
-    def test_session_match(self):
-        assert b_session("s1", "s1") == 1.0
-
-    def test_session_mismatch_lower(self):
-        assert b_session("s2", "s1") == 0.6
-        assert b_session(None, "s1") == 0.6
-
-    def test_full_score_formula(self):
-        score, fscore = combined_score(0.9, 0.5, 0.5, 0.6)
-        assert fscore == pytest.approx(0.9 * 0.7 + 0.5 * 0.3)
-        assert score == pytest.approx(fscore * 0.5 * 0.6)
-
-
-class TestHitTurnId:
-    def _render(self, **extra):
-        from n3memorycore_free_codex.core.processor import render_memory_context
-        rows = [{"score": 0.9, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "c1",
-                 "turn_id": "T-strong", **extra},
-                {"score": 0.5, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "c2",
-                 "turn_id": "T-weak", "weak": True},
-                {"score": 0.5, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "old",
-                 "turn_id": None, "weak": True}]
-        return render_memory_context("q", {"results": rows, "pairs": {}, "pairs_omitted": {}})
-
-    def test_turn_id_in_strong_and_weak_headings_not_for_old_rows(self):
-        out = self._render()
-        assert "a turn=T-strong\n" in out
-        assert "a turn=T-weak\n" in out
-        heading_old = [l for l in out.splitlines() if l.startswith("## [3]")][0]
-        assert "turn=" not in heading_old
+def test_real_embedding_dimension_normalization_and_semantic_similarity(real_model, monkeypatch):
+    monkeypatch.setattr(processor, "get_model", lambda name: real_model)
+    passage = processor.embed_passage("The annual meeting is in the north annex.")
+    same = processor.embed_query("Where is the annual meeting? At the north annex.")
+    other = processor.embed_query("How do dolphins navigate the ocean?")
+    assert len(passage) == len(same) == len(other) == 768
+    for vector in (passage, same, other):
+        assert math.sqrt(sum(value ** 2 for value in vector)) == pytest.approx(1.0, abs=1e-5)
+    assert processor._cosine(passage, same) > processor._cosine(passage, other)

@@ -24,6 +24,10 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The ordering of the Top matches is as in 1.9.3; the other 1.9.4 changes (the weak-related bonus, no chunk twice,
   and the fixes) stay.
 
+### Fixed
+- Align the Python package and its version metadata with the Free Codex v1.10.1 specification.
+- Report an exclusion-marker I/O failure without including the hook event in the notice or audit log.
+
 ### Docs
 - README (EN / JP): the requirements now list the Codex plan and the generation effort of Method A — about
   9,000 lines of Python with the tests, which takes time and consumes a lot of usage (tokens). No change to the code.
