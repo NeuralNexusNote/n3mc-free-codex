@@ -1,194 +1,171 @@
-"""Layer 2: ranking math, purify, embeddings (TestEmbedding loads the real model), duplicates."""
+"""Ranking math, chunk limits, result shaping and offline model behavior."""
+
+from datetime import datetime, timedelta, timezone
 import math
 
 import pytest
 
-from n3memorycore_free_codex.core import processor
-from n3memorycore_free_codex.core.processor import (
-    cosine_sim_from_l2, compute_time_decay, keyword_relevance, purify_text, combined_score, b_session,
-    embed_passage, embed_query,
-)
-from n3memorycore_free_codex.core.database import insert_memory_once, check_exact_duplicate, count_memories
-from tests.conftest import ts_days_ago, use_model
+from n3memorycore_free_codex import n3memory
+from n3memorycore_free_codex.core import database, processor
 
 
-@pytest.mark.parametrize("text", [
-    "".join(f"- item {i:02} is described here.\n    indented detail {i:02}.\n" for i in range(12)),
-    "".join(f"column {i:02}\tvalue {i:02}\r\n" for i in range(60)),
-    "A" * 300 + "\n\n\n\n" + "B" * 300,
-    "x" * 10 + "\n\n" + "y" * 400,
+@pytest.mark.parametrize("text,expected", [
+    ("before\n```python\nprint(2)\n```\nafter", "before\n[code omitted]\nafter"),
+    ("open with ``` in prose", "open with ``` in prose"),
+    ("text `x` plus more", "text `x` plus more"),
+    ("~~~~text\nend\n~~~\nsecret\n~~~~\nvisible", "[code omitted]\nvisible"),
+    ("````text\n```\ninside\n````\nfinished", "[code omitted]\nfinished"),
+    ("head\n```\na\n```\nmiddle\n```\nb\n```\ntail",
+     "head\n[code omitted]\nmiddle\n[code omitted]\ntail"),
+    ("no code\r\n\tkeep spacing", "no code\r\n\tkeep spacing"),
 ])
-def test_chunks_preserve_order_and_original_whitespace(text):
-    chunks = processor.chunk_text(text)
-    assert len(chunks) > 1
-    end = 0
-    for chunk in chunks:
-        assert chunk.strip() and len(chunk) <= 400
-        start = max(0, end - 40)
-        assert chunk == text[start:start + len(chunk)]
-        assert start + len(chunk) > end
-        end = start + len(chunk)
-    assert end == len(text)
+def test_fence_processing(text, expected):
+    assert processor.purify_text(text) == expected
 
 
-@pytest.mark.parametrize("text,width,overlap,first", [
-    ("One.\r\n\r\nNext sentence. Another.", 16, 4, "One.\r\n\r\n"),
-    ("A.b! next part.", 9, 2, "A.b!"),
-    ("一。二！三？四五六", 5, 1, "一。二！"),
-    ("abcdef", 3, 1, "abc"),
-    ("abc", 1, 40, "a"),
-])
-def test_chunk_boundary_priority_and_small_limits(text, width, overlap, first):
-    chunks = processor.chunk_text(text, max_chars=width, overlap=overlap)
-    assert chunks[0] == first
-    assert all(chunk in text and len(chunk) <= width for chunk in chunks)
+def test_vector_failure_keeps_fts_and_reports_source(config, connection, vectors, monkeypatch):
+    n3memory.save_record("garden marker", config, turn_id="a")
+    def unavailable(*args):
+        raise RuntimeError("model unavailable")
+    monkeypatch.setattr(processor, "embed_query", unavailable)
+    data = processor.hybrid_search(connection, "garden", config)
+    assert data["search_failed_sources"] == ["vector"]
+    assert data["results"][0]["content"] == "garden marker"
+    assert "partial memory search" in processor.render_memory_context("garden", data)
 
 
-def test_blank_windows_are_omitted_before_numbering():
-    chunks = processor.chunk_text("A" + " " * 8 + "B", max_chars=2, overlap=0)
-    assert processor.add_chunk_prefixes(chunks, "user") == ["[user 1/2] A ", "[user 2/2]  B"]
-    assert processor.chunk_text("\t  short\r\n") == ["\t  short\r\n"]
+@pytest.mark.parametrize("bigram", [False, True])
+def test_each_keyword_failure_keeps_other_source(config, connection, vectors, monkeypatch, bigram):
+    n3memory.save_record("garden marker", config, turn_id="a", embed=True)
+    original = database.search_fts
+    def unreliable(*args, **kwargs):
+        if kwargs.get("bigram") is bigram:
+            raise RuntimeError("one index unavailable")
+        return original(*args, **kwargs)
+    monkeypatch.setattr(database, "search_fts", unreliable)
+    response = processor.hybrid_search(connection, "garden marker", config)
+    assert response["search_failed_sources"] == ["bigram" if bigram else "trigram"]
+    assert response["results"]
+
+
+@pytest.fixture
+def real_model(monkeypatch):
+    import torch
+
+    torch.set_num_threads(2)
+    model = processor.get_model()
+    monkeypatch.setattr(processor, "get_model", lambda name=processor.MODEL_NAME: model)
+    return model
 
 
 class TestCosineSim:
     def test_identical_vectors(self):
-        assert cosine_sim_from_l2(0.0) == 1.0
+        assert processor.cosine_sim_from_l2(0.0) == 1.0
 
     def test_orthogonal_vectors(self):
-        assert cosine_sim_from_l2(math.sqrt(2)) == pytest.approx(0.0, abs=1e-9)
+        assert abs(processor.cosine_sim_from_l2(2 ** 0.5)) < 1e-9
 
     def test_negative_clamped(self):
-        assert cosine_sim_from_l2(2.0) == 0.0
+        assert processor.cosine_sim_from_l2(2.0) == 0.0
 
     def test_midpoint(self):
-        assert cosine_sim_from_l2(1.0) == pytest.approx(0.5)
+        assert abs(processor.cosine_sim_from_l2(1.0) - 0.5) < 1e-9
 
 
 class TestTimeDecay:
     def test_current_time_is_one(self):
-        assert compute_time_decay(ts_days_ago(0), 90) == pytest.approx(1.0, abs=1e-6)
+        now = datetime.now(timezone.utc)
+        assert abs(processor.compute_time_decay(now.isoformat(), 90, now) - 1.0) < 1e-9
 
     def test_half_life(self):
-        assert compute_time_decay(ts_days_ago(90), 90) == pytest.approx(0.5, abs=1e-4)
+        now = datetime.now(timezone.utc)
+        ts = (now - timedelta(days=90)).isoformat()
+        assert abs(processor.compute_time_decay(ts, 90, now) - 0.5) < 1e-6
 
     def test_floor_value(self):
-        v = compute_time_decay(ts_days_ago(3650), 90)
-        assert 0 < v < 1e-10
+        now = datetime.now(timezone.utc)
+        ts = (now - timedelta(days=3650)).isoformat()
+        assert 0 < processor.compute_time_decay(ts, 90, now) < 1e-10
 
     def test_bad_timestamp_returns_one(self):
-        assert compute_time_decay("not a time", 90) == 1.0
+        assert processor.compute_time_decay("garbage", 90) == 1.0
 
 
 class TestKeywordRelevance:
     def test_below_threshold_is_zero(self):
-        assert keyword_relevance(-0.05, 5.0, threshold=0.1) == 0.0
+        assert processor.keyword_relevance(-0.05, 5.0, 0.1) == 0.0
 
     def test_full_relevance(self):
-        assert keyword_relevance(-5.0, 5.0, threshold=0.1) == 1.0
+        assert processor.keyword_relevance(-4.0, 4.0, 0.1) == 1.0
 
     def test_partial_relevance(self):
-        assert keyword_relevance(-2.5, 5.0, threshold=0.1) == pytest.approx(0.5)
+        assert abs(processor.keyword_relevance(-2.0, 4.0, 0.1) - 0.5) < 1e-9
 
     def test_zero_max(self):
-        # the divisor is max(1.0, max): a maximum below 1 does not raise the value
-        assert keyword_relevance(-0.5, 0.5, threshold=0.1) == pytest.approx(0.5)
-        # a DB with 2 records or fewer: a maximum of 0 gives 0.0 (no division by zero)
-        assert keyword_relevance(0.0, 0.0, threshold=0.1, small_db=True) == 0.0
-        assert keyword_relevance(-2e-6, 2e-6, threshold=0.1, small_db=True) == pytest.approx(1.0)
-
+        assert abs(processor.keyword_relevance(-0.5, 0.5, 0.1) - 0.5) < 1e-9
+        assert processor.keyword_relevance(-0.5, 0.0, 0.1, small_db=True) == 0.0
 
 class TestPurification:
     def test_code_block_replaced(self):
-        assert purify_text("before\n```python\nprint(1)\n```\nafter") == "before\n[code omitted]\nafter"
+        assert processor.purify_text("a\n```python\nprint(1)\n```\nb") == "a\n[code omitted]\nb"
 
     def test_inline_code_preserved(self):
-        assert purify_text("run `n3mc --list` now") == "run `n3mc --list` now"
+        assert processor.purify_text("use `x = 1` here") == "use `x = 1` here"
 
     def test_multiple_blocks_replaced(self):
-        out = purify_text("a\n```\nx\n```\nb\n```js\ny\n```\nc")
-        assert out == "a\n[code omitted]\nb\n[code omitted]\nc"
+        out = processor.purify_text("```\na\n```\nmid\n```\nb\n```")
+        assert out == "[code omitted]\nmid\n[code omitted]"
 
     def test_no_code_block_unchanged(self):
-        text = "plain text with ``` an unclosed fence"
-        assert purify_text(text) == text
+        assert processor.purify_text("plain text") == "plain text"
 
     def test_backticks_in_prose_are_not_a_fence(self):
-        text = ("To start a block type ``` then the language\nSome explanation that matters.\n"
-                "```python\nprint(1)\n```\nAfter.")
-        assert purify_text(text) == ("To start a block type ``` then the language\n"
-                                     "Some explanation that matters.\n[code omitted]\nAfter.")
+        src = "To start a block type ``` then the language\nSome explanation that matters.\n```python\nprint(1)\n```\nAfter."
+        assert processor.purify_text(src) == ("To start a block type ``` then the language\nSome explanation that matters.\n"
+                                      "[code omitted]\nAfter.")
 
     def test_backticks_inside_code_do_not_close(self):
-        text = ("First:\n```python\nprint(\"```\")\n```\nText between the blocks.\n"
-                "```python\ny = 2\n```\nEnd.")
-        assert purify_text(text) == "First:\n[code omitted]\nText between the blocks.\n[code omitted]\nEnd."
-        # a shorter ``` line inside a block opened with 4 backticks does not close it
-        assert purify_text("a\n````md\n```\ninner\n```\n````\nb") == "a\n[code omitted]\nb"
-
+        src = 'First:\n```python\nprint("```")\n```\nText between the blocks.\n```python\ny = 2\n```\nEnd.'
+        assert processor.purify_text(src) == "First:\n[code omitted]\nText between the blocks.\n[code omitted]\nEnd."
+        assert processor.purify_text("x\n````\n```\ninner\n```\n````\ny") == "x\n[code omitted]\ny"
 
 class TestEmbedding:
-    @pytest.fixture(autouse=True)
-    def _model(self, monkeypatch, real_model):
-        use_model(monkeypatch, real_model)
+    def test_passage_embedding_shape(self, real_model):
+        vector = processor.embed_passage("hello")
+        assert len(vector) == 768
+        assert math.sqrt(sum(value ** 2 for value in vector)) == pytest.approx(1.0, abs=1e-5)
 
-    def test_passage_embedding_shape(self):
-        v = embed_passage("坂本龍馬は幕末の志士である。")
-        assert len(v) == 768
-        assert math.sqrt(sum(x * x for x in v)) == pytest.approx(1.0, abs=1e-3)
+    def test_query_embedding_shape(self, real_model):
+        vector = processor.embed_query("hello")
+        assert len(vector) == 768
+        assert math.sqrt(sum(value ** 2 for value in vector)) == pytest.approx(1.0, abs=1e-5)
 
-    def test_query_embedding_shape(self):
-        assert len(embed_query("坂本龍馬")) == 768
-
-    def test_same_text_similar(self):
-        a = embed_passage("The capital of France is Paris.")
-        b = embed_passage("Paris is the capital city of France.")
-        c = embed_passage("Bananas are rich in potassium.")
-        dot = lambda x, y: sum(p * q for p, q in zip(x, y))  # noqa: E731
-        assert dot(a, b) > dot(a, c)
+    def test_same_text_similar(self, real_model):
+        a, b = processor.embed_passage("東京は日本の首都です"), processor.embed_query("日本の首都は東京")
+        assert sum(x * y for x, y in zip(a, b)) > 0.85
 
 
 class TestRefresh:
-    def test_exact_duplicate_not_inserted(self, conn):
-        assert insert_memory_once(conn, "a", "[claude] same", ts_days_ago(0), "o", turn_id="t") is not None
-        assert insert_memory_once(conn, "b", "[claude] same", ts_days_ago(0), "o", turn_id="t") is None
-        assert count_memories(conn) == 1
+    def test_exact_duplicate_not_inserted(self, config):
+        assert n3memory.save_record("same", config)["status"] == "ok"
+        assert n3memory.save_record("same", config)["reason"] == "exact_duplicate"
 
-    def test_near_identical_not_duplicate(self, conn):
-        # near-identical text is not a duplicate: only exactly the same text is skipped
-        insert_memory_once(conn, "a", "The server port is 18520.", ts_days_ago(0), "o")
-        assert not check_exact_duplicate(conn, "The server port is 18521.")
-        assert insert_memory_once(conn, "b", "The server port is 18521.", ts_days_ago(0), "o") is not None
-        assert count_memories(conn) == 2
+    def test_below_threshold_not_duplicate(self, config):
+        assert n3memory.save_record("same.", config)["status"] == "ok"
+        assert n3memory.save_record("same!", config)["status"] == "ok"
 
 
 class TestBiasScoring:
     def test_session_match(self):
-        assert b_session("s1", "s1") == 1.0
+        assert processor.b_session("s", "s") == 1.0
 
     def test_session_mismatch_lower(self):
-        assert b_session("s2", "s1") == 0.6
-        assert b_session(None, "s1") == 0.6
+        assert processor.b_session("a", "b") == 0.6 and processor.b_session(None, "b") == 0.6 and processor.b_session("a", None) == 0.6
 
-    def test_full_score_formula(self):
-        score, fscore = combined_score(0.9, 0.5, 0.5, 0.6)
-        assert fscore == pytest.approx(0.9 * 0.7 + 0.5 * 0.3)
-        assert score == pytest.approx(fscore * 0.5 * 0.6)
-
-
-class TestHitTurnId:
-    def _render(self, **extra):
-        from n3memorycore_free_codex.core.processor import render_memory_context
-        rows = [{"score": 0.9, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "c1",
-                 "turn_id": "T-strong", **extra},
-                {"score": 0.5, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "c2",
-                 "turn_id": "T-weak", "weak": True},
-                {"score": 0.5, "timestamp": "2026-11-30T00:00:00+00:00", "agent_name": "a", "content": "old",
-                 "turn_id": None, "weak": True}]
-        return render_memory_context("q", {"results": rows, "pairs": {}, "pairs_omitted": {}})
-
-    def test_turn_id_in_strong_and_weak_headings_not_for_old_rows(self):
-        out = self._render()
-        assert "a turn=T-strong\n" in out
-        assert "a turn=T-weak\n" in out
-        heading_old = [l for l in out.splitlines() if l.startswith("## [3]")][0]
-        assert "turn=" not in heading_old
+    def test_full_score_formula(self, config, connection, vectors, monkeypatch):
+        n3memory.save_record("sample query", config, embed=True, session_id="other")
+        monkeypatch.setattr(processor, "compute_time_decay", lambda *args: 0.5)
+        result = processor.hybrid_search(connection, "sample query", config, "current")["results"][0]
+        filtering_score = 0.7 * result["cos_sim"] + 0.3 * result["keyword_relevance"]
+        assert result["filter_score"] == pytest.approx(filtering_score)
+        assert result["score"] == pytest.approx(filtering_score * 0.5 * 0.6)

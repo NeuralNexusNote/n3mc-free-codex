@@ -1,22 +1,19 @@
-"""Project labels for connected Pro records."""
-import os
-import subprocess
+"""Resolve a connected save's project tag from the hook working directory."""
+
 from pathlib import Path
+import subprocess
 
 
-def project_name(cwd):
-    if not isinstance(cwd, str) or not cwd.strip() or "\0" in cwd:
+def project_name(directory):
+    if not isinstance(directory, str) or not directory or "\0" in directory:
         return None
-    path = Path(cwd)
+    path = Path(directory)
+    if not path.is_absolute():
+        return None
     try:
-        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        git = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            encoding="utf-8", errors="replace", timeout=2, check=False, **options,
-        )
-        if git.returncode == 0 and git.stdout.strip():
-            path = Path(git.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return path.name or None
+        result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                encoding="utf-8", errors="replace", timeout=2, check=True)
+        return Path(result.stdout.rstrip("\r\n")).name or path.name or None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return path.name or None

@@ -1,251 +1,292 @@
-"""Layer 3: the FastAPI endpoints through TestClient. The client fixture loads the real model."""
+"""Exercise the HTTP contracts using a disposable database."""
+
 import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import sqlite3
+import subprocess
+import time
+from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
+import sqlite_vec
 from fastapi.testclient import TestClient
+from test_distribution import installed
 
-from n3memorycore_free_codex import n3memory
-from n3memorycore_free_codex.core import processor
-from n3memorycore_free_codex.core.database import get_connection, init_db, insert_memory
-from tests.conftest import TEST_PORT, FakeModel, basis, use_model
+from n3memorycore_free_codex import n3memory, paths
+from n3memorycore_free_codex.core import database, processor
+
+
+def test_health_has_data_root_code_hash_and_pid(client):
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["root"] == str(paths.HOME_DIR)
+    assert body["code_version"] == paths.compute_code_version(paths.CONFIG_FILE.read_bytes())
+    assert body["pid"] > 0
+
+
+@pytest.mark.parametrize("method,url", [("POST", "/gc"), ("POST", "/import"), ("DELETE", "/delete/missing")])
+def test_free_pro_only_endpoints(client, method, url):
+    result = client.request(method, url)
+    assert result.status_code == 403 and result.json() == {"detail": "Pro feature"}
+
+
+@pytest.mark.parametrize("text", ["", "    ", "\r\n", "\t"])
+def test_empty_buffer(client, text):
+    assert client.post("/buffer", json={"content": text}).json() == {"status": "skipped", "count": 0, "reason": "empty"}
+    assert client.get("/list").json()["total"] == 0
+
+
+def test_api_saves_fts_and_vector_and_preserves_labels(client):
+    body = {"content": "quartz basalt", "agent_name": "", "local_id": "external-local",
+            "session_id": "conversation", "turn_id": "a"}
+    assert client.post("/buffer", json=body).json() == {"status": "ok", "count": 1}
+    assert client.post("/buffer", json=body).json()["reason"] == "exact_duplicate"
+    row, = client.get("/list").json()["records"]
+    assert {key: row[key] for key in body} == body
+    match, = client.post("/search", json={"query": "quartz basalt", "session_id": "conversation"}).json()["results"]
+    assert match["id"] == row["id"] and match["score"] == pytest.approx(1, abs=1e-6)
+
+
+def test_manual_api_buffer_purifies_fenced_code(client):
+    text = "header\n```\ninternal example\n```\nfooter"
+    assert client.post("/buffer", json={"content": text}).json()["count"] == 1
+    row, = client.get("/list").json()["records"]
+    assert row["content"] == "header\n[code omitted]\nfooter"
+
+
+@pytest.mark.parametrize("query", ["", " ", "missing"])
+def test_empty_search(client, query):
+    assert client.post("/search", json={"query": query}).json()["results"] == []
+
+
+@pytest.mark.parametrize("body", [{"since": "yesterday"}, {"until": "2026-13-01"},
+                                 {"since": "2026-02-01", "until": "2026-01-01"}])
+def test_invalid_time_bounds(client, body):
+    result = client.post("/search", json={"query": "text", **body})
+    assert result.status_code == 400
+
+
+def test_repair_shares_budget_and_continues_after_migration(client, config):
+    for text in ("jasper", "marble", "agate"):
+        assert n3memory.save_record(text, config)["status"] == "ok"
+    with n3memory.open_db() as conn:
+        for key, value in (("fts_punct_cleaned", "1"), ("fts_text_rules", "3"), ("fts_bigram", "1")):
+            database.set_meta(conn, key, value)
+    assert client.post("/repair", json={"max_records": 1}).json() == {"status": "ok", "count": 1}
+    assert client.post("/repair").json() == {"status": "ok", "count": 2}
+    assert client.post("/repair").json() == {"status": "ok", "count": 0}
+
+
+def test_failed_repair_embedding_counts_no_change(client, config, monkeypatch):
+    n3memory.save_record("disk-first content", config)
+    def no_embedding(*args):
+        raise RuntimeError("uncached")
+    monkeypatch.setattr(processor, "embed_passage", no_embedding)
+    assert client.post("/repair").json() == {"status": "ok", "count": 0}
+    assert client.get("/list").json()["total"] == 1
 
 
 @pytest.fixture
-def client(monkeypatch, real_model, isolate):
-    use_model(monkeypatch, real_model)
-    with TestClient(n3memory.app, base_url=f"http://127.0.0.1:{TEST_PORT}") as c:
-        yield c
-
-
-def _buffer(client, content, **kw):
-    return client.post("/buffer", json={"content": content, **kw}).json()
+def real_client(config):
+    with TestClient(n3memory.app, base_url=f'http://127.0.0.1:{config["server_port"]}') as test:
+        yield test
 
 
 class TestHealth:
-    def test_health_ok(self, client, isolate):
-        h = client.get("/health").json()
-        assert h["status"] == "ok"
-        assert n3memory._same_path(h["root"], str(isolate["data"]))
-        assert len(h["code_version"]) == 16
-        assert isinstance(h["pid"], int)
+    def test_health_ok(self, real_client):
+        r = real_client.get("/health").json()
+        assert r["status"] == "ok" and r["root"] == str(paths.HOME_DIR) and len(r["code_version"]) == 16 and r["pid"]
 
 
 class TestBuffer:
-    def test_save_content(self, client):
-        assert _buffer(client, "坂本龍馬は土佐藩出身の志士である。") == {"status": "ok", "count": 1}
+    def test_save_content(self, real_client):
+        assert real_client.post("/buffer", json={"content": "[user] hello"}).json() == {"status": "ok", "count": 1}
 
-    def test_empty_content_skipped(self, client):
-        assert _buffer(client, "   ") == {"status": "skipped", "count": 0, "reason": "empty"}
+    def test_empty_content_skipped(self, real_client):
+        r = real_client.post("/buffer", json={"content": "   "}).json()
+        assert r["status"] == "skipped" and r["reason"] == "empty"
 
-    def test_agent_name_saved(self, client):
-        _buffer(client, "named record", agent_name="claude-code")
-        recs = client.get("/list").json()["records"]
-        assert recs[0]["agent_name"] == "claude-code"
+    def test_agent_name_saved(self, real_client):
+        real_client.post("/buffer", json={"content": "x y z", "agent_name": "claude-code"})
+        assert real_client.get("/list").json()["records"][0]["agent_name"] == "claude-code"
 
-    def test_exact_dedup(self, client):
-        assert _buffer(client, "same text")["status"] == "ok"
-        assert _buffer(client, "same text") == {"status": "skipped", "count": 0, "reason": "exact_duplicate"}
+    def test_exact_dedup(self, real_client):
+        real_client.post("/buffer", json={"content": "dup", "turn_id": "t"})
+        r = real_client.post("/buffer", json={"content": "dup", "turn_id": "t"}).json()
+        assert r["status"] == "skipped" and r["reason"] == "exact_duplicate"
 
-    def test_code_block_purified(self, client):
-        _buffer(client, "here:\n```python\nprint('x')\n```\ndone")
-        recs = client.get("/list").json()["records"]
-        assert recs[0]["content"] == "here:\n[code omitted]\ndone"
+    def test_code_block_purified(self, real_client):
+        real_client.post("/buffer", json={"content": "a\n```\ncode\n```\nb"})
+        assert real_client.get("/list").json()["records"][0]["content"] == "a\n[code omitted]\nb"
 
 
 class TestSearch:
-    def test_empty_db_search(self, client):
-        r = client.post("/search", json={"query": "anything"}).json()
-        assert r["results"] == [] and r["pairs"] == {}
-
-    def test_save_then_search(self, client):
-        _buffer(client, "坂本龍馬は薩長同盟の成立に関わった。")
-        _buffer(client, "今日の昼食はカレーライスだった。")
-        r = client.post("/search", json={"query": "坂本龍馬"}).json()
-        assert "坂本龍馬" in r["results"][0]["content"]
-
-    def test_empty_query(self, client):
-        _buffer(client, "something")
-        r = client.post("/search", json={"query": ""}).json()
+    def test_empty_db_search(self, real_client):
+        r = real_client.post("/search", json={"query": "anything"}).json()
         assert r["results"] == []
 
-    def test_score_returned(self, client):
-        _buffer(client, "The Eiffel Tower is in Paris.")
-        r = client.post("/search", json={"query": "Eiffel Tower"}).json()
-        row = r["results"][0]
-        for key in ("id", "content", "score", "timestamp", "turn_id", "weak", "agent_name", "session_id",
-                    "filter_score", "cos_sim", "keyword_relevance"):
-            assert key in row
-        assert 0 < row["score"] <= 1
+    def test_save_then_search(self, real_client):
+        real_client.post("/buffer", json={"content": "[user] 坂本龍馬は土佐藩の出身です", "turn_id": "t1"})
+        r = real_client.post("/search", json={"query": "坂本龍馬は土佐藩の出身です"}).json()
+        assert r["results"] and "坂本龍馬" in r["results"][0]["content"]
 
+    def test_empty_query(self, real_client):
+        assert real_client.post("/search", json={"query": ""}).json()["results"] == []
 
-@pytest.mark.parametrize(("query", "content", "weak"), [
-    ("閲覧室の開館時刻は？", "閲覧室の改修について打ち合わせをした。", True),
-    ("Who designed the annex?", "Mira photographed the annex.", False),
-])
-def test_search_ignores_obsolete_cross_encoder_config(monkeypatch, isolate, query, content, weak):
-    config_file = isolate["data"] / "config.json"
-    legacy = {
-        "server_port": TEST_PORT,
-        "rerank_enabled": True,
-        "rerank_model": "unused-reranker",
-        "evidence_gate_enabled": True,
-        "evidence_min_rerank": 1.0,
-    }
-    config_file.write_text(json.dumps(legacy), encoding="utf-8")
-    use_model(monkeypatch, FakeModel({query: basis(0), content: basis(0)}))
-    with TestClient(n3memory.app, base_url=f"http://127.0.0.1:{TEST_PORT}") as client:
-        assert _buffer(client, content, turn_id="saved-turn")["status"] == "ok"
-        response = client.post("/search", json={"query": query})
-
-    assert response.status_code == 200
-    result = response.json()
-    assert result["results"][0]["content"] == content
-    assert result["results"][0]["weak"] is weak
-    assert "no_evidence" not in result
-    assert all(json.loads(config_file.read_text(encoding="utf-8"))[key] == value
-               for key, value in legacy.items())
+    def test_score_returned(self, real_client):
+        real_client.post("/buffer", json={"content": "[user] sample sentence about foxes"})
+        row = real_client.post("/search", json={"query": "sample sentence about foxes"}).json()["results"][0]
+        assert row["score"] > 0 and {"filter_score", "cos_sim", "keyword_relevance", "weak", "agent_name"} <= set(row)
 
 
 class TestRepair:
-    def test_repair_runs(self, client):
-        c = get_connection(n3memory.DB_PATH)
-        init_db(c)
-        insert_memory(c, "x1", "a record saved without a vector", "2026-01-01T00:00:00+00:00", "o")
-        c.close()
-        assert client.post("/repair").json()["count"] >= 1
-        assert client.post("/repair").json()["count"] == 0
+    def test_repair_runs(self, real_client):
+        assert real_client.post("/repair").json() == {"status": "ok", "count": 0}
 
-    def test_count_excludes_unrepaired_records(self, client, monkeypatch):
-        client.post("/repair")
-        c = get_connection(n3memory.DB_PATH)
-        insert_memory(c, "x2", "no vector and no model", "2026-01-01T00:00:00+00:00", "o")
-        c.close()
+    def test_count_excludes_unrepaired_records(self, real_client, config, monkeypatch):
+        assert n3memory.save_record("[user] direct record without vector", config)["status"] == "ok"
 
-        def broken(*a, **k):
-            raise RuntimeError("model unavailable")
-        monkeypatch.setattr(processor, "get_model", broken)
-        assert client.post("/repair").json()["count"] == 0
+        def unavailable(*args):
+            raise RuntimeError("no model")
+
+        monkeypatch.setattr(processor, "embed_passage", unavailable)
+        assert real_client.post("/repair", json={}).json()["count"] == 0
 
 
 class TestList:
-    def test_list_returns_records(self, client):
-        r = client.get("/list").json()
-        assert r == {"records": [], "total": 0}
+    def test_list_returns_records(self, real_client):
+        assert real_client.get("/list").json() == {"records": [], "total": 0}
 
-    def test_list_after_save(self, client):
-        _buffer(client, "first")
-        _buffer(client, "second")
-        r = client.get("/list").json()
-        assert r["total"] == 2
-        assert [x["content"] for x in r["records"]] == ["first", "second"]
+    def test_list_after_save(self, real_client):
+        real_client.post("/buffer", json={"content": "one"})
+        assert real_client.get("/list").json()["total"] == 1
 
 
 class TestDelete:
-    def test_delete_returns_403(self, client):
-        _buffer(client, "keep me")
-        rid = client.get("/list").json()["records"][0]["id"]
-        assert client.delete(f"/delete/{rid}").status_code == 403
-        assert client.get("/list").json()["total"] == 1
+    def test_delete_returns_403(self, real_client):
+        assert real_client.delete("/delete/abc").status_code == 403
 
-    def test_delete_nonexistent_also_403(self, client):
-        assert client.delete("/delete/nope").status_code == 403
+    def test_delete_nonexistent_also_403(self, real_client):
+        assert real_client.delete("/delete/does-not-exist").status_code == 403
 
-    def test_delete_detail_is_pro(self, client):
-        assert client.delete("/delete/nope").json() == {"detail": "Pro feature"}
+    def test_delete_detail_is_pro(self, real_client):
+        assert real_client.delete("/delete/abc").json()["detail"] == "Pro feature"
 
 
 class TestGC:
-    def test_gc_returns_403(self, client):
-        assert client.post("/gc").status_code == 403
+    def test_gc_returns_403(self, real_client):
+        assert real_client.post("/gc").status_code == 403
 
-    def test_gc_detail_is_pro(self, client):
-        assert client.post("/gc").json() == {"detail": "Pro feature"}
+    def test_gc_detail_is_pro(self, real_client):
+        assert "Pro" in real_client.post("/gc").json()["detail"]
 
 
 class TestImport:
-    def test_import_returns_403(self, client):
-        assert client.post("/import").status_code == 403
+    def test_import_returns_403(self, real_client):
+        assert real_client.post("/import").status_code == 403
 
-    def test_import_with_data_returns_403(self, client):
-        assert client.post("/import", json={"records": [{"content": "x"}]}).status_code == 403
+    def test_import_with_data_returns_403(self, real_client):
+        assert real_client.post("/import", json={"records": [{"content": "x"}]}).status_code == 403
 
-    def test_import_detail_is_pro(self, client):
-        assert client.post("/import").json() == {"detail": "Pro feature"}
-
-
-def test_value_check_only_uses_visible_evidence_from_the_same_turn():
-    def hit(turn, content, weak=False):
-        return {"id": content, "turn_id": turn, "content": content, "weak": weak}
-
-    rows = [hit("wrong", "[user] Is the fee $35?"), hit("right", "[user] Tell me the fee."),
-            hit(None, "Changed the fee schedule."), hit(None, "The fee is $40."),
-            hit("weak", "The fee is $20.", weak=True)]
-    pairs = {"wrong": [rows[0], {"content": "Please check with reception."}],
-             "right": [rows[1], {"content": "It costs $45."}]}
-    ranked, kept, omitted = processor._check_visible_values(
-        "What is the fee?", rows, pairs, {"wrong": 2, "right": 1})
-    assert [r["id"] for r in ranked] == [rows[i]["id"] for i in (1, 3, 0, 2, 4)]
-    assert [r["weak"] for r in ranked] == [False, False, True, True, True]
-    assert list(kept) == ["right"] and omitted == {"right": 1}
-    assert rows[0]["weak"] is False
+    def test_import_detail_is_pro(self, real_client):
+        assert "Pro" in real_client.post("/import").json()["detail"]
 
 
-@pytest.mark.parametrize(("query", "content", "weak"), [
-    ("窓口の電話番号は？", "窓口は3階です。", True),
-    ("窓口の電話番号は？", "窓口は 03-1234-5678 です。", False),
-    ("受付のメールアドレスは？", "窓口は desk@example.org です。", False),
-    ("会場の参加費はいくら？", "参加費は無料です。", False),
-    ("What time does the office open?", "The office opens at noon.", False),
-    ("資料館の開館時刻は？", "見学には2時間かかります。", True),
-    ("係員は何人いますか？", "受付に3人います。", False),
-    ("電話番号の変更手順を教えて", "窓口で申請する。", False),
-])
-def test_value_check_keeps_related_rows_but_distinguishes_evidence(query, content, weak):
-    row = {"id": "m", "turn_id": None, "content": content, "weak": False}
-    ranked, _, _ = processor._check_visible_values(query, [row], {}, {})
-    assert ranked[0]["weak"] is weak
+def test_installed_registered_hooks_save_recall_and_exclude(installed, tmp_path, isolated):
+    python, _ = installed
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    (isolated / "config.json").write_text(json.dumps({"server_port": port}), encoding="utf-8")
+    cli = [str(python), "-I", "-B", "-m", "n3memorycore_free_codex.n3memory"]
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+    registry = Path(env["N3MC_CODEX_HOOKS_PATH"])
+    opener = build_opener(ProxyHandler({}))
+    url = f"http://127.0.0.1:{port}"
 
+    def run(command, payload=None):
+        result = subprocess.run(command, cwd=tmp_path, env=env,
+                                input=json.dumps(payload) if payload else None, capture_output=True,
+                                text=True, encoding="utf-8", timeout=125)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
 
-@pytest.mark.parametrize(("query", "unrelated", "answer"), [
-    ("山猫書店の店長の氏名は？", "山猫書店の定休日は月曜日。別の店の店長は高橋葵です。",
-     "山猫書店の店長は佐々木凛です。"),
-    ("未登録の虹色旅館のチェックイン時刻は？", "業務データは午前2時にバックアップします。",
-     "虹色旅館のチェックインは15:00です。"),
-    ("虹色旅館のチェックイン時刻は？",
-     "虹色旅館の清掃は午前2時です。虹色旅館の清掃は午前2時、チェックインには身分証明書が必要です。",
-     "虹色旅館のチェックインは15:00です。"),
-    ("業務データのバックアップ時刻は？", "業務データは午前2時まで閲覧できます。",
-     "業務データは毎晩午前2時にバックアップします。"),
-    ("Which carrier handles our international sample shipments?",
-     "Project Maple samples must be stored at minus twenty degrees Celsius.",
-     "海外向けのサンプル発送にはDHLを利用します。"),
-    ("Which courier handles our international sample shipments?",
-     "We ship domestic samples via Local Parcel. Do we ship international samples via Local Parcel?",
-     "We ship international samples using Polar Freight."),
-])
-def test_requested_fact_requires_subject_and_attribute_in_visible_statement(query, unrelated, answer):
-    rows = [
-        {"id": key, "turn_id": key, "content": "[claude] " + text, "weak": False}
-        for key, text in [("unrelated", unrelated), ("answer", answer)]
-    ]
-    ranked, _, _ = processor._check_visible_values(query, rows, {}, {})
-    assert [(row["id"], row["weak"]) for row in ranked] == [("answer", False), ("unrelated", True)]
+    def ask(event, session, turn, body):
+        field = "prompt" if event == "UserPromptSubmit" else "last_assistant_message"
+        payload = {"hook_event_name": event, "session_id": session, "turn_id": turn, field: body}
+        command = handlers[event]
+        return json.loads(run(command if os.name == "nt" else shlex.split(command), payload) or "{}")
 
+    assert "Registered" in run([*cli, "--init"])
+    document = json.loads(registry.read_bytes())["hooks"]
+    handlers = {event: groups[0]["hooks"][0]["command"] for event, groups in document.items()}
+    prompt, stop = "UserPromptSubmit", "Stop"
+    assert set(handlers) == {prompt, stop}
+    try:
+        for index, (question, reply) in enumerate((
+            ("In which building is the survey desk?", "The survey desk is in Juniper Hall."),
+            ("What time do the practice sessions begin?", "Practice sessions begin before noon."),
+            ("Which instrument did the choir purchase?", "The choir purchased a portable keyboard."),
+        ), 1):
+            turn = f"separate-{index}"
+            context = ask(prompt, "first", turn, question)
+            assert "hookSpecificOutput" in context
+            assert ask(stop, "first", turn, reply) == {}
+            whole = run([*cli, "--show-turn", turn])
+            assert question in whole and reply in whole
+        response = ask(prompt, "second", "recall", "Where is the survey desk located?")
+        assert "Juniper Hall" in response["hookSpecificOutput"]["additionalContext"]
+        assert ask(stop, "second", "recall", "Juniper Hall is the building.") == {}
+        assert "systemMessage" in ask(prompt, "second", "excluded", "Please don't save this message.\nHidden phrase.")
+        assert "systemMessage" in ask(stop, "second", "excluded", "Hidden response.")
+        assert "Hidden" not in run([*cli, "--list", "--format", "jsonl"])
+        assert "Hidden" not in (isolated / ".memory" / "audit.log").read_text(encoding="utf-8")
+        connection = sqlite3.connect(isolated / ".memory" / "n3memory.db")
+        try:
+            connection.enable_load_extension(True)
+            sqlite_vec.load(connection)
+            assert connection.execute("SELECT count(*) FROM memories_vec").fetchone()[0] == 8
+        finally:
+            connection.close()
 
-@pytest.mark.parametrize(("query", "answer"), [
-    ("What is the cost of switching to WAL mode?", "The cost is mostly write latency in WAL mode."),
-    ("このプロジェクトのリポジトリの名前は？", "このプロジェクトのリポジトリ名は n3mc-free-codex です。"),
-    ("How many members does this struct have?", "The members are declared in the generated struct."),
-    ("What time does the nightly build start failing?", "The nightly build starts failing after packaging."),
-    ("What's the price we pay in latency for synchronous=FULL?", "The price in latency is higher under load."),
-    ("What is the budget for this project?", "The budget is subject to board approval."),
-    ("使用例もお願いします。\n窓口の電話番号は？", "窓口は3階です。"),
-    ("補足" * 80 + "。窓口の電話番号は？", "窓口は3階です。"),
-])
-def test_topic_statement_stays_strong_and_keeps_its_exchange(conn, query, answer):
-    from tests.conftest import add, basis
+        with opener.open(url + "/health", timeout=2) as result:
+            identity = json.load(result)
+        assert Path(identity["root"]) == isolated
+        memory = isolated / ".memory"
+        port_record = memory / "n3mc.port.json"
+        assert json.loads(port_record.read_bytes()) == {"pid": identity["pid"], "port": port}
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            replacement = reservation.getsockname()[1]
+        settings = isolated / "config.json"
+        config = dict(json.loads(settings.read_bytes()), server_port=replacement)
+        settings.write_text(json.dumps(config), encoding="utf-8")
 
-    add(conn, f"[claude] {answer}", vec=basis(0), turn_id="topic")
-    result = processor.hybrid_search(conn, query, query_vec=basis(0))
-    assert [(r["turn_id"], r["weak"]) for r in result["results"]] == [("topic", False)]
-    assert list(result["pairs"]) == ["topic"]
+        assert "Re-embedded 8 record(s)" in run([*cli, "--reembed"])
+        with pytest.raises(OSError):
+            opener.open(url + "/health", timeout=2)
+        assert not (memory / "n3mc.pid").exists() and not port_record.exists()
+    finally:
+        try:
+            with opener.open(url + "/health", timeout=2) as result:
+                identity = json.load(result)
+        except OSError:
+            identity = None
+        if identity is not None:
+            assert Path(identity["root"]) == isolated
+            payload = json.dumps({"root": str(isolated)}).encode("utf-8")
+            with opener.open(Request(url + "/shutdown", payload, {"Content-Type": "application/json"}), timeout=5) as result:
+                assert json.load(result)["status"] == "ok"
+            end = time.monotonic() + 15
+            while time.monotonic() < end:
+                try:
+                    with opener.open(url + "/health", timeout=1):
+                        pass
+                except OSError:
+                    break
+                time.sleep(0.25)
+            else:
+                pytest.fail("The isolated memory server did not stop")

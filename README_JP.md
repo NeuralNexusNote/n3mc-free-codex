@@ -87,14 +87,14 @@ PyPI から入れる方法（おまけ）は [方法 B：パッケージ導入�
 | 製品 | 向いている使い方 | 記憶の置き場所・提供の形 |
 |---|---|---|
 | [`n3mc-free-codex`](https://github.com/NeuralNexusNote/n3mc-free-codex)（N3MC Free） | Codex に、消えない記憶を持たせる。初めての方はここから | 自分の PC（SQLite）。無償・公開（Apache License 2.0） |
-| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite)（N3MC MCP Lite） | 7 日で消える作業メモリを、Codex と、Codex のデスクトップアプリなど MCP 対応のアプリで使う | 自分で動かす Redis Stack。無償・公開（Apache License 2.0） |
+| [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite)（N3MC MCP Lite） | Claude Code と Claude Desktop などの MCP クライアントで共有する、7日で消える作業記憶 | 自分で動かす Redis Stack。無償・公開（Apache License 2.0） |
 | `n3mc-pro`（N3MC Pro） | 複数のプロジェクトで長く使う。今のプロジェクトの記憶を優先し、記録が増えても速く探し、前回の続きから始める | 自分の PC（SQLite）。有償・個人 1 人 |
-| `n3mcmcp-pro`（N3MC MCP Pro） | N3MC Pro の記憶を、Codex のデスクトップアプリからも使う | 自分の PC（SQLite）。有償・個人 1 人 |
+| `n3mcmcp-pro`（N3MC MCP Pro） | Claude Desktop などから MCP で Pro の記憶を使う | 自分の PC（SQLite）。有償・個人向け |
 | `n3mc-pro-pg`（PostgreSQL・個人用） | 複数の PC や自分の AI エージェントの記憶を、自分のサーバー 1 台に置き、用途ごとに分ける | 自分のサーバー（PostgreSQL）。有償・個人 1 人 |
 | `n3mc-pro-pg-team`（PostgreSQL・組織用） | 1 社の中のチームで使う。各メンバーの非公開の記憶と、チームで共有する記憶を分ける | 社内のサーバー（PostgreSQL）。有償・1 法人 |
-| `n3mcmcp-pro-pg-team`（PostgreSQL・組織用 + MCP） | 上の組織用を、Codex のデスクトップアプリからも使う | 社内のサーバー（PostgreSQL）。有償・1 法人 |
+| `n3mcmcp-pro-pg-team`（PostgreSQL・組織用 + MCP） | 組織向けの記憶に MCP からも接続する | 組織内の PostgreSQL サーバー。有償・1法人 |
 
-有償の製品で販売しているのは、指示書と付属文書です。コードは、購入者の Codex が指示書から作ります。価格は販売ページで確かめてください。
+有償の製品で販売しているのは、指示書と付属文書です。各エディションが指定するエージェントで、指示書からコードを生成します。価格は販売ページで確かめてください。
 
 ## 仕組み
 
@@ -105,17 +105,17 @@ PyPI から入れる方法（おまけ）は [方法 B：パッケージ導入�
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
 │  1. 自動保存  │────▶│  2. 意味検索  │────▶│ 3. コンテキスト│
 │  前回の回答を │     │  関連する過去 │     │    注入       │
-│  DBに保存    │     │  の記憶を取得 │     │  Claudeに渡す │
+│  DBに保存    │     │  の記憶を取得 │     │  Codexに渡す │
 └──────────────┘     └──────────────┘     └──────────────┘
                                                  │
                                                  ▼
-                                          Claudeが過去の
+                                          Codexが過去の
                                           文脈を踏まえて回答
 ```
 
 Codexのフック機能を利用し、すべて自動で行われます。ユーザーが意識する必要はありません。
 
-- **保存するもの** — あなたの発言と Codex の返答を、すべてそのまま保存します（保存しないでと頼んだターンと、API キーなどの秘密らしい値を含むターンは除きます）。コードブロック（``` で囲んだ部分）は `[code omitted]` として保存します。N3MC が覚えるのは、話したことと決めたことです。コードは、プロジェクトのファイルにあります。Codex 自身が差し込む入力（タスクの通知、エージェントのメッセージ、システムの注意書き）は保存しません。
+- **保存するもの** — Codex が UserPromptSubmit と Stop のフックに渡した、除外対象に該当しない空白以外のメッセージです。発言で保存しないように頼んだ場合と、発言から認証情報を検出した場合は、そのターンの発言と返答を保存しません。返答だけから認証情報を検出した場合は、返答を除外します。記憶 DB ではコードブロックを `[code omitted]` に置き換えます。
 - **呼び出すもの** — 発言のたびに、フックが記憶を検索します。関係のある記録を、Codex があなたの発言を読む前に、コンテキストに加えます。
 
 ### 3 つの場面
@@ -128,27 +128,32 @@ Codexのフック機能を利用し、すべて自動で行われます。ユー
 
 ### 実際に Codex に届くもの
 
-水曜の質問のときに、フックが加えた塊です。フックを実際に動かして取ったものです（一時的なデータフォルダを使い、2 つ目のセッションは 1 つ目と別のフォルダで始めました）。
+フックと同じ整形処理を使い、サンプルの検索結果と会話の往復を表示した例です。
 
 ```text
 # Recalled Memory Context
-Search query: サイトのデータベースは、何にすると決めましたか。理由も教えてください。
+
+Search query: 受付はどこですか？
 
 ## Top matches (use these to answer the question)
 
 _If several versions of the same content appear, the one with the newest `saved` time is the current one._
 
-## [1] score=0.5472 saved=2026-11-22 15:59 (UTC+0900) codex
-[user] サイトのデータベースは PostgreSQL にしましょう。複数の人が同時に編集する予定で、SQLite は書き込みのたびにファイル全体をロックするからです。
+## [1] score=0.6100 saved=2026-01-12 13:00 (UTC+0900) codex turn=example-venue
+[claude] 受付は青葉ホールにあります。
 
-## [2] score=0.4779 saved=2026-11-22 15:59 (UTC+0900) codex
-[claude] 承知しました。データベースは PostgreSQL にします。理由は、同時に編集する人がいることと、SQLite は書き込みが 1 つずつになることです。次は、記事のテーブルの定義を書きます。
+## Possibly related (weak matches — may be unrelated)
+
+## [2] score=0.3100 saved=2026-01-12 13:00 (UTC+0900) codex turn=example-exhibit
+[claude] 展示は杉の間で行います。
 
 ## Previous matching Q-A exchanges (supplementary context)
 
-### turn_id: 378a62f3-fff4-4233-9a97-1044f17bf86d saved=2026-11-22 15:59 (UTC+0900)
-[user] サイトのデータベースは PostgreSQL にしましょう。複数の人が同時に編集する予定で、SQLite は書き込みのたびにファイル全体をロックするからです。
-[claude] 承知しました。データベースは PostgreSQL にします。理由は、同時に編集する人がいることと、SQLite は書き込みが 1 つずつになることです。次は、記事のテーブルの定義を書きます。
+### turn_id: example-venue saved=2026-01-12 13:00 (UTC+0900)
+
+[user] 受付はどこですか？
+
+_(shown above as [1])_
 ```
 
 `Top matches` は、関連度の下限を通った記録です。下限を通った記録が少ないときは、落ちた記録のうち近いものが `Possibly related` という見出しで加わります。最後の部分は、上位の記録が入っているやりとりの全体です。
@@ -188,15 +193,15 @@ Obsidian の保管庫などの Markdown のノートを、Codex に読み書き�
 
 | | **N3MC Free**(このリポジトリ) | **[N3MC MCP Lite](https://github.com/NeuralNexusNote/n3mcmcp-lite)** |
 |---|---|---|
-| 使えるアプリ | Codex だけ | Codex(フック)と、Codex のデスクトップアプリなど MCP 対応のアプリ(MCP) |
-| 保存されるもの | すべての発言と返答を自動で(フック) | Codex では、すべての発言と返答(フック)。ほかのアプリでは、AI が保存すると判断したもの(`save_memory`) |
+| 使えるアプリ | Codex だけ | Claude Code（フック）と Claude Desktop などの MCP クライアント |
+| 保存されるもの | すべての発言と返答を自動で(フック) | Claude Code では保存対象の発言と返答（フック）。MCP クライアントでは AI が保存すると判断したもの(`save_memory`) |
 | 残る期間 | 期限なし | 7 日。過ぎると自動で消える |
 | 必要なもの | Python 3.10 以上 | Python 3.10 以上、Docker(Redis Stack) |
-| 導入 | 指示書を Codex に渡して生成する(メイン)。`pip install n3memorycore-free-codex` と `n3mc-free-codex --init` でも入れられる | Redis Stack を起動し、指示書を Codex に渡して生成する(メイン)。`pip install n3memorycore-mcp-lite` と `n3mc-lite --init` でも入れられる。ほかのアプリには MCP の入口を登録する |
-| 向いている人 | 初めての方。Codex の長期記憶に | Docker を動かせる方。プロジェクトの間だけの作業メモリを、Codex のデスクトップアプリとも共有したい場合に |
+| 導入 | 指示書を Codex に渡して生成する(メイン)。`pip install n3memorycore-free-codex` と `n3mc-free-codex --init` でも入れられる | Redis Stack を起動し、Lite の指示書を Claude Code に渡して生成。pip・プラグイン・MCP の設定は Lite の README を参照 |
+| 向いている人 | 初めての方。Codex の長期記憶に | Docker を動かせる方。プロジェクトの間だけの作業メモリを、MCP クライアントとも共有したい場合に |
 
 - **Free を選ぶ:** Codex を使っていて、ほかのソフトを入れずに会話を覚えさせたい場合。
-- **Lite を選ぶ:** Codex のデスクトップアプリやほかの MCP クライアント(Cursor など)も使う場合や、短いプロジェクトが終われば自然に消える記憶がほしい場合。Docker を起動できることが前提です。
+- **Lite を選ぶ:** Claude Code または MCP クライアントで7日間の作業記憶を使い、Redis Stack を起動できる場合。
 
 **次の場合は、Free は向いていません。**
 
@@ -225,7 +230,7 @@ Obsidian の保管庫などの Markdown のノートを、Codex に読み書き�
 AI が覚えていてくれるのは便利ですが、その記憶がどこに置かれるのかは気になるところです。N3MemoryCore は、記憶をあなたが管理できる 1 か所、つまりあなたの PC の中のフォルダに置きます。
 
 - **ローカルの 1 ファイル** — 記憶はすべて、SQLite のファイル `~/.n3mc-free-codex/.memory/n3memory.db` 1 つに保存されます。N3MC のアカウントも、N3MC のクラウドサービスもありません。置き場所は `N3MC_FREE_CODEX_HOME` で変えられます([オプション: データ位置の変更](#オプション-データ位置の変更))。
-- **入力の原文も、その隣に残る** — `~/.n3mc-free-codex/.memory/audit.log` に、フックが受け取った原文（あなたの発言と Codex の返答。コードブロックも含む）が残ります。50 MB で入れ替わります。`n3mc-free-codex --list` には出ません。DB と同じく、他人に見せない情報として扱ってください。
+- **監査ログも、その隣に残る** — `~/.n3mc-free-codex/.memory/audit.log` に、除外対象に該当しないフックのイベントがコードブロックを含めて残ります。50 MB で入れ替わります。DB と同じく、他人に見せない情報として扱ってください。
 - **検索は PC の中で動く** — 埋め込みモデルも検索も、手元で動きます。N3MC のサーバーは `127.0.0.1` だけで待ち受け、ほかのホスト名あての要求は断ります。同じネットワークのほかの機械からは使えません。
 - **利用状況を送らない** — N3MC は利用データをどこにも送りません。コードは公開されているので、ご自身で確かめられます。
 - **中身を見られる・消せる** — `n3mc-free-codex --list` で保存された内容を表示できます。`~/.n3mc-free-codex/` を消せば、すべて消えます([アンインストール](#アンインストール))。バックアップは、2 つのファイルを保存する 1 つのコマンドです([バックアップと復元](#バックアップと復元))。
@@ -373,28 +378,9 @@ Python の `Scripts/`（Windows）または `bin/`（Linux）ディレクトリ�
 
 セットアップが完了すると、次のセッションから自動的に動作します：
 - あなたの発言に関連する過去の会話が、自動で検索・注入されます
-- Claudeは過去の文脈を踏まえて回答します（「前回話した○○ですが…」）
+- Codexは過去の文脈を踏まえて回答します（「前回話した○○ですが…」）
 - 保存も検索もバックグラウンドで行われるため、操作は不要です
-- Stop フックが、作業したプロジェクトのフォルダごとに、小さなルールファイル `.claude/rules/n3mc-behavior.md` を書きます。呼び出した塊の読み方を Codex に伝えるものです。手で編集したファイルは、置き換えません
-
-### 検索の設定
-
-記憶の呼び出し方は、`~/.n3mc-free-codex/config.json` の設定で調整できます。主な設定の名前と意味は、指示書に書いてあります。
-
-このコードは、**指示書にない検索の設定**も有効にしています。無関係な記録を減らし、記録と違う言語で聞いた質問でも見つけやすくするためのものです。指示書から生成したコードには、これらの設定はありません。
-
-| 設定 | 既定 | 働き |
-|---|---|---|
-| `vector_min_cos` | 0.82(指示書は 0.85) | ベクトルで一致とみなす cos の下限 |
-| `fts_stopwords` | true | 英語の機能語(`the`、`is`、`of` など)をキーワード検索の語にしない |
-| `kw_only_min_terms` | 3 | キーワードだけで見つかった記録は、質問の語をこの数だけ含むときに採る(質問の語がそれより少ないときは、そのすべて) |
-| `top_matches_session_max` | 2 | Top matches のうち、今のセッション(すでに Codex の文脈にある)の記録の上限。残りはほかのセッションの記録で、足りずに空いた枠は今のセッションの記録で埋める |
-| `cross_lang_min_cos` | 0.80 | 質問と違う言語の記録のうち、最も近いものを Top matches に入れられる |
-| `semantic_rescue_min_cos` / `semantic_rescue_margin` | 0.80 / 0.02 | 最も近い往復が、ほかよりはっきり近いときは Top matches に入れる |
-
-指示書どおりの検索にするには、`vector_min_cos` を 0.85、`fts_stopwords` を false、ほかの設定を 0 にします。前の版が書いた `config.json` では、`vector_min_cos` は書いてある値のままです。
-
-同じ文を 2 回差し込まない設定(`pair_dedupe_enabled`)は、指示書にあります。
+- 指示書から生成するとき、チェックアウトの `AGENTS.md` に N3MC 用の囲みを入れます。Codex は囲みを読み、想起した情報の扱い方を判断します。
 
 ### 同じ PC のほかの N3MC と記憶を共有する(任意)
 
@@ -421,7 +407,7 @@ Python の `Scripts/`（Windows）または `bin/`（Linux）ディレクトリ�
 **N3MC が動いている間に、`n3memory.db` をファイルとしてコピーしないでください。** DB は先行書き込みログ（WAL）を使うので、最新の記録がまだ `n3memory.db-wal` にしかないことがあります。`n3memory.db` だけの写しにはそれが入らず、写しはエラーなく開けるので、欠けに気づけません。SQLite のオンラインバックアップで取ってください。バックアップ用に作った空のフォルダで、次を実行します（Codex と記憶のサーバーは動いたままでかまいません。`N3MC_FREE_CODEX_HOME` があれば、そのフォルダを読みます）:
 
 ```bash
-python -c "import os,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect(os.path.join(h,'.memory','n3memory.db')); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
+python -c "import os,pathlib,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or os.path.expanduser('~/.n3mc-free-codex'); s=sqlite3.connect((pathlib.Path(h).resolve()/'.memory'/'n3memory.db').as_uri()+'?mode=ro',uri=True); d=sqlite3.connect('n3memory.db'); s.backup(d); d.close(); s.close(); shutil.copy2(os.path.join(h,'config.json'),'config.json')"
 ```
 
 そのフォルダに、一貫した `n3memory.db` と、対応する `config.json` の写しができます。
@@ -429,7 +415,7 @@ python -c "import os,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or
 復元するとき:
 
 1. 記憶のサーバーを止め（コマンドラインに `n3memorycore_free_codex.n3memory --run-server` を含むプロセスを終わらせる。PID は `.memory/n3mc.pid` にある）、Codex を閉じます。
-2. `~/.n3mc-free-codex/.memory/` に `n3memory.db-wal` と `n3memory.db-shm` があれば消します（置き換える前の DB のものです）。
+2. `~/.n3mc-free-codex/.memory/` に `n3memory.db-wal` または `n3memory.db-shm` があれば、バックアップを戻す前に別の復旧用フォルダに退避します。
 3. バックアップの `n3memory.db` を `~/.n3mc-free-codex/.memory/` に、`config.json` を `~/.n3mc-free-codex/` に写します。
 
 ### アンインストール
@@ -438,7 +424,7 @@ python -c "import os,shutil,sqlite3; h=os.environ.get('N3MC_FREE_CODEX_HOME') or
 
 自分で行うときは、次の順です。
 
-1. `$CODEX_HOME/hooks.json` から、2 つのフックの登録（`n3mc-hook`、`n3mc-stop-hook`）と、`n3memorycore_free_codex.n3memory` または `n3mc-free-codex` を含む許可のルールを消し、Codex を再起動します。
+1. `$CODEX_HOME/hooks.json` から Free Codex のフック2件だけを外し、Codex を再起動します。
 2. 記憶のサーバーを止めます。サーバーは、バックグラウンドで動き続けています。コマンドラインに `n3memorycore_free_codex.n3memory --run-server` を含むプロセスを終わらせるか（PID は `~/.n3mc-free-codex/.memory/n3mc.pid` にあります）、PC を再起動します。
 3. パッケージとデータを消します。
 
@@ -447,7 +433,7 @@ pip uninstall n3memorycore-free-codex
 rm -rf ~/.n3mc-free-codex/                                      # データ削除（不可逆）
 ```
 
-4. プロジェクトのフォルダにある `.claude/rules/n3mc-behavior.md` と、`settings.json` の隣にあるバックアップ `settings.json.bak-n3mc-*` は、手で消してかまいません。
+4. チェックアウトの `AGENTS.md` から N3MC 用の囲みだけを外します。`hooks.json` と同じフォルダにある Free Codex の控え `hooks.json.<UUID>.bak` は削除できます。
 
 ## ID 階層構造
 
@@ -459,7 +445,7 @@ N3MemoryCore は 6 つの ID フィールドで各レコードの出所と文脈
 | `owner_id` | `config.json` | 初回起動時 (UUIDv4) | **所有者 / データフォルダ** | データの所有者識別 — 共有・マルチユーザーシナリオ・インポート由来の記録に使用 |
 | `local_id` | `config.json` / API | 初回起動時 (UUIDv4)、またはリクエスト毎 | **インストール** | 1 つの Codex のインストールに 1 つ。どのセッションでも同じ値。全レコードに保存する（Free 版ではランキングには使用されない；`b_local` は Pro 機能） |
 | `session_id` | Codex から渡される（フックの入力）。なければプロセスごとに作る | 会話ごと | **1 つの会話** | 同じ会話の記憶をまとめる。Free 版では `b_session` ランキングバイアス（一致=1.0、不一致=0.6）を駆動し、進行中の会話を、関係のない過去のセッションより優先する |
-| `turn_id` | DB レコード | あなたの発言を保存するとき (UUIDv4) | **1 つのやりとり** | 1 つの発言と、それに答える返答を結ぶ。`--show-turn` と `--recall-thread` に渡す |
+| `turn_id` | DB レコード | Codex のフック入力で受け取る | **1 つのやりとり** | 1 つの発言と、それに答える返答を結ぶ。`--show-turn` と `--recall-thread` に渡す |
 | `agent_name` | DB レコード | 保存ごと (任意文字列) | **表示名** | 書いたものの人間可読なラベル（フックは `"codex"`）。`--buffer --agent-id <name>` はこのフィールドを入れる |
 
 ```
@@ -483,7 +469,7 @@ N3MemoryCoreは指示書（仕様書）を読ませて作るため、拡張もCo
 - **キーワード検索のトークナイザー** — 既定のキーワードの索引（FTS5 `trigram` と、日本語・中国語・韓国語のための 2 文字の索引）は、空白で区切らない言語でも、英語のような言語でも動くように選んでいます（PyPI 版はどこの国でも使われるため）。最終的なトークナイザーは、ご自分の言語・環境に合わせて直してください（例: 英語中心なら語形変化をまとめる `porter unicode61`、日本語の精度を上げるなら形態素解析）。起動のときに索引を `trigram` に作り直す確認の直しと、既存の DB の全文検索の索引の作り直しも含めて、Codex に相談すれば対応できます
 - **ID階層の拡張** — `project_id`や`tag`など、分類フィールドを自由に追加
 - **PDF取込** — PDFからテキストを抽出し、検索可能な記憶として保存
-- **ハッシュタグ対応** — Claudeが記憶に `#タグ` を自動付与して絞り込み検索（例: `--search "#AWS"`）。既存のFTSで動作し、DB変更不要
+- **ハッシュタグ対応** — Codexが記憶に `#タグ` を自動付与して絞り込み検索（例: `--search "#AWS"`）。既存のFTSで動作し、DB変更不要
 
 指示書をCodexに読ませて「○○を追加して」と伝えるだけです。
 

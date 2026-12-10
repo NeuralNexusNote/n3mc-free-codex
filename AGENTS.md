@@ -1,13 +1,14 @@
-<!-- n3mc-free-codex-behavior v1 -->
+<!-- n3mc-free-codex-behavior v2 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
 
 ## Fully Automatic Saving
-All conversations are saved by hooks (UserPromptSubmit + Stop). Do NOT call
-`--buffer` manually. Every non-empty user message and Codex response is
-recorded character-for-character; there is no length filter and no skip-pattern
-filter. Make NO acknowledgement when a save succeeds — silence is correct.
+The UserPromptSubmit and Stop hooks save eligible nonblank messages supplied
+by Codex. Honor explicit no-save requests and keep credential-bearing events
+out of memory and the audit log. Fenced code is replaced with `[code omitted]`
+in memory. Do not duplicate a hook save with `--buffer`. Make no
+acknowledgment when a save succeeds.
 
 ## Recalled Memory Context
 Every turn, the UserPromptSubmit hook adds a `# Recalled Memory Context` block
