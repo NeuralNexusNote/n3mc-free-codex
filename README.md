@@ -88,11 +88,11 @@ This project prioritizes Instructions over Static Code. Please read our [Develop
 |---|---|---|
 | [`n3mc-free-codex`](https://github.com/NeuralNexusNote/n3mc-free-codex) (N3MC Free) | Giving Codex a memory that does not fade. Start here if you are new | Your own PC (SQLite). Free and public (Apache License 2.0) |
 | [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite) (N3MC MCP Lite) | A working memory that clears itself after 7 days, shared by Claude Code and MCP clients such as Claude Desktop | A Redis Stack that you run. Free and public (Apache License 2.0) |
-| `n3mc-pro` (N3MC Pro) | Long use across many projects: recalls the current project first, stays fast as records grow, and starts from where you stopped | Your own PC (SQLite). Paid, one person |
-| `n3mcmcp-pro` (N3MC MCP Pro) | Using N3MC Pro memory through MCP, including from Claude Desktop | Your own PC (SQLite). Paid, one person |
-| `n3mc-pro-pg` (PostgreSQL, personal) | Keeping the memory of several PCs and your own AI agents on one server of your own, separated by use | Your own server (PostgreSQL). Paid, one person |
-| `n3mc-pro-pg-team` (PostgreSQL, organization) | A team inside one company: each member's private memory is kept apart from what the team shares | A server in the company (PostgreSQL). Paid, one legal entity |
-| `n3mcmcp-pro-pg-team` (PostgreSQL, organization + MCP) | The organization edition above, also accessible through MCP | A server in the company (PostgreSQL). Paid, one legal entity |
+| `n3mc-pro-codex` (N3MC Pro) | Long use across many projects: recalls the current project first, stays fast as records grow, and starts from where you stopped | Your own PC (SQLite). Paid, one person |
+| `n3mcmcp-pro-codex` (N3MC MCP Pro) | Using the N3MC Pro memory from the Codex local MCP as well | Your own PC (SQLite). Paid, one person |
+| `n3mc-pro-pg-codex` (PostgreSQL, personal) | Keeping the memory of several PCs and your own AI agents on one server of your own, separated by use | Your own server (PostgreSQL). Paid, one person |
+| `n3mc-pro-pg-team-codex` (PostgreSQL, organization) | A team inside one company: each member's private memory is kept apart from what the team shares | A server in the company (PostgreSQL). Paid, one legal entity |
+| `n3mcmcp-pro-pg-team-codex` (PostgreSQL, organization + MCP) | The organization edition above, also used from the Codex local MCP | A server in the company (PostgreSQL). Paid, one legal entity |
 
 What the paid products sell is the specification and its documents. The agent named in the purchased edition generates the code from its specification. See the sales page for prices.
 
@@ -465,7 +465,7 @@ agent_name  (a display label, outside the hierarchy: "codex" for the hooks)
 N3MemoryCore is built from a specification, so extending it is as simple as asking Codex.
 
 - **MCP server** — Expose N3MC as an MCP server so other AI tools can access the memory
-- **PostgreSQL migration** — Move from SQLite to PostgreSQL + pgvector (ready-made editions: `n3mc-pro-pg` for one person, `n3mc-pro-pg-team` for an organization)
+- **PostgreSQL migration** — Move from SQLite to PostgreSQL + pgvector (ready-made editions: `n3mc-pro-pg-codex` for one person, `n3mc-pro-pg-team-codex` for an organization)
 - **Custom search logic** — Tune bias coefficients and ranking formulas
 - **Alternative embedding models** — Swap in a different model to suit your use case
 - **Keyword-search tokenizer** — The default keyword index (FTS5 `trigram`, plus a 2-character index for Japanese, Chinese and Korean) was chosen because it works both for languages written without spaces and for languages like English (the PyPI package is used in every country). Adapt the final tokenizer to your own language and environment (e.g. `porter unicode61` to fold English word forms, or a morphological analyzer for higher Japanese precision). Codex can do it for you, including the start-up check that otherwise rebuilds the index as `trigram`, and rebuilding the existing DB's FTS index
