@@ -88,11 +88,11 @@ PyPI から入れる方法（おまけ）は [方法 B：パッケージ導入�
 |---|---|---|
 | [`n3mc-free-codex`](https://github.com/NeuralNexusNote/n3mc-free-codex)（N3MC Free） | Codex に、消えない記憶を持たせる。初めての方はここから | 自分の PC（SQLite）。無償・公開（Apache License 2.0） |
 | [`n3mcmcp-lite`](https://github.com/NeuralNexusNote/n3mcmcp-lite)（N3MC MCP Lite） | Claude Code と Claude Desktop などの MCP クライアントで共有する、7日で消える作業記憶 | 自分で動かす Redis Stack。無償・公開（Apache License 2.0） |
-| `n3mc-pro`（N3MC Pro） | 複数のプロジェクトで長く使う。今のプロジェクトの記憶を優先し、記録が増えても速く探し、前回の続きから始める | 自分の PC（SQLite）。有償・個人 1 人 |
-| `n3mcmcp-pro`（N3MC MCP Pro） | Claude Desktop などから MCP で Pro の記憶を使う | 自分の PC（SQLite）。有償・個人向け |
-| `n3mc-pro-pg`（PostgreSQL・個人用） | 複数の PC や自分の AI エージェントの記憶を、自分のサーバー 1 台に置き、用途ごとに分ける | 自分のサーバー（PostgreSQL）。有償・個人 1 人 |
-| `n3mc-pro-pg-team`（PostgreSQL・組織用） | 1 社の中のチームで使う。各メンバーの非公開の記憶と、チームで共有する記憶を分ける | 社内のサーバー（PostgreSQL）。有償・1 法人 |
-| `n3mcmcp-pro-pg-team`（PostgreSQL・組織用 + MCP） | 組織向けの記憶に MCP からも接続する | 組織内の PostgreSQL サーバー。有償・1法人 |
+| `n3mc-pro-codex`（N3MC Pro） | 複数のプロジェクトで長く使う。今のプロジェクトの記憶を優先し、記録が増えても速く探し、前回の続きから始める | 自分の PC（SQLite）。有償・個人 1 人 |
+| `n3mcmcp-pro-codex`（N3MC MCP Pro） | N3MC Pro の記憶を、Codex のローカル MCP からも使う | 自分の PC（SQLite）。有償・個人 1 人 |
+| `n3mc-pro-pg-codex`（PostgreSQL・個人用） | 複数の PC や自分の AI エージェントの記憶を、自分のサーバー 1 台に置き、用途ごとに分ける | 自分のサーバー（PostgreSQL）。有償・個人 1 人 |
+| `n3mc-pro-pg-team-codex`（PostgreSQL・組織用） | 1 社の中のチームで使う。各メンバーの非公開の記憶と、チームで共有する記憶を分ける | 社内のサーバー（PostgreSQL）。有償・1 法人 |
+| `n3mcmcp-pro-pg-team-codex`（PostgreSQL・組織用 + MCP） | 上の組織用を、Codex のローカル MCP からも使う | 組織内の PostgreSQL サーバー。有償・1法人 |
 
 有償の製品で販売しているのは、指示書と付属文書です。各エディションが指定するエージェントで、指示書からコードを生成します。価格は販売ページで確かめてください。
 
@@ -463,7 +463,7 @@ agent_name  (表示用のラベル。階層の外。フックは "codex")
 N3MemoryCoreは指示書（仕様書）を読ませて作るため、拡張もCodexに相談するだけで対応できます。
 
 - **MCPサーバー化** — N3MCをMCPサーバーとして公開し、他のAIツールから記憶にアクセス
-- **PostgreSQL移行** — SQLiteからPostgreSQL + pgvectorへ（既製の版は、個人用の `n3mc-pro-pg` と、組織用の `n3mc-pro-pg-team`）
+- **PostgreSQL移行** — SQLiteからPostgreSQL + pgvectorへ（既製の版は、個人用の `n3mc-pro-pg-codex` と、組織用の `n3mc-pro-pg-team-codex`）
 - **カスタム検索ロジック** — バイアス係数やランキング式の調整
 - **他のembeddingモデル** — 用途に合わせたモデルへの差し替え
 - **キーワード検索のトークナイザー** — 既定のキーワードの索引（FTS5 `trigram` と、日本語・中国語・韓国語のための 2 文字の索引）は、空白で区切らない言語でも、英語のような言語でも動くように選んでいます（PyPI 版はどこの国でも使われるため）。最終的なトークナイザーは、ご自分の言語・環境に合わせて直してください（例: 英語中心なら語形変化をまとめる `porter unicode61`、日本語の精度を上げるなら形態素解析）。起動のときに索引を `trigram` に作り直す確認の直しと、既存の DB の全文検索の索引の作り直しも含めて、Codex に相談すれば対応できます
