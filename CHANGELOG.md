@@ -4,6 +4,22 @@ All notable changes to N3MemoryCore Free are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **The AGENTS.md block says that only the last message is saved** (`<!--
+  n3mc-free-codex-behavior v3 -->`): of each Codex turn only the last message
+  is saved, not the tool calls or their output.
+- **`python3 -m` on a PC without `python`**: the AGENTS.md block tells Codex
+  to run the memory commands as `python3 -m` there (common on Linux).
+- **Only you can read `audit.log` (Linux)**: the log, which holds the raw text
+  of every message, is created with mode 0600 and its folders are kept at
+  0700; a log and folders an earlier version made are tightened on the next
+  write.
+- **Chunks of English text start at a word**: the 40-character overlap between
+  chunks no longer begins in the middle of a word, so no word fragment goes
+  into the keyword index.
+
 ## [1.10.1] - 2026-12-10
 
 ### Added

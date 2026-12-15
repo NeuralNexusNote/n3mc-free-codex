@@ -75,6 +75,24 @@ def purify_text(text):
     return "".join(output) + text[offset:]
 
 
+
+def _is_ascii_word_char(ch):
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
+def _overlap_start(text, start, end):
+    """Where the overlap with the previous chunk begins (spec 5.1 "the overlap starts at a word"): ``start``
+    itself, unless that cut falls inside an ASCII word; then just after the first whitespace before ``end``.
+    An overlap without whitespace is kept."""
+    if 0 < start < end and _is_ascii_word_char(text[start - 1]) and _is_ascii_word_char(text[start]):
+        for index in range(start, end):
+            if text[index].isspace():
+                while index < end and text[index].isspace():
+                    index += 1
+                return index
+    return start
+
+
 def chunk_text(text, max_chars=400, overlap=40):
     if max_chars < 1 or overlap < 0:
         raise ValueError("invalid chunk bounds")
@@ -93,7 +111,7 @@ def chunk_text(text, max_chars=400, overlap=40):
         if end == len(text):
             break
         covered = end
-        start = max(start + 1, end - min(overlap, max_chars - 1, (end - start) // 2))
+        start = max(start + 1, _overlap_start(text, end - min(overlap, max_chars - 1, (end - start) // 2), end))
     return chunks
 
 
