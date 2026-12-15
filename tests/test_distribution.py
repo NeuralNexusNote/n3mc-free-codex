@@ -41,7 +41,7 @@ def installed(tmp_path_factory):
 
 def test_wheel_contains_only_generated_package_and_documented_entrypoints(installed):
     _, wheel = installed
-    assert wheel.name.startswith("n3memorycore_free_codex-1.10.1-")
+    assert wheel.name.startswith("n3memorycore_free_codex-1.11.0-")
     with zipfile.ZipFile(wheel) as bundle:
         packages = {name.partition("/")[0] for name in bundle.namelist() if ".dist-info/" not in name}
         assert packages == {"n3memorycore_free_codex"}

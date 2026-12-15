@@ -1,4 +1,4 @@
-# N3MemoryCore Free Codex版 v1.10.1 [Immutable Memory]
+# N3MemoryCore Free Codex版 v1.11.0 [Immutable Memory]
 > NeuralNexusNote™ 製品
 
 Codexの会話をローカルに保存し、関連する記録を呼び戻します。コマンドフックを2つ使い、単独運用の保存はSQLiteへ同期コミットします。
@@ -151,7 +151,7 @@ n3mc-free-codex/
 ├── pyproject.toml
 ├── README.md / README_JP.md
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v1.10.1_Free_EN.md / _JP.md
+├── N3MemoryCore_v1.11.0_Free_EN.md / _JP.md
 ├── n3memorycore_free_codex/
 │   ├── __init__.py
 │   ├── paths.py
@@ -187,7 +187,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "n3memorycore-free-codex"
-version = "1.10.1"
+version = "1.11.0"
 description = "Persistent hybrid-search memory store for Codex (Free Edition)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -1080,7 +1080,7 @@ Stop フックは、30日より古い監査の受け取り印と除外の目印�
 ソース生成時に、インストール先の `AGENTS.md` に下の囲みをそのまま書く。囲みの外は保持する。既存の囲みは配布済みのひな形と内容が一致する場合に更新する。手で直された囲みは保持し、確認が必要な場合は利用者に知らせる。フックと CLI はデータフォルダを通じて記憶を読み書きし、Codex がプロジェクトのファイルから行動指針を読む。
 
 ````markdown
-<!-- n3mc-free-codex-behavior v2 -->
+<!-- n3mc-free-codex-behavior v3 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
@@ -1090,7 +1090,10 @@ The UserPromptSubmit and Stop hooks save eligible nonblank messages supplied
 by Codex. Honor explicit no-save requests and keep credential-bearing events
 out of memory and the audit log. Fenced code is replaced with `[code omitted]`
 in memory. Do not duplicate a hook save with `--buffer`. Make no
-acknowledgment when a save succeeds.
+acknowledgment when a save succeeds. Of each Codex turn only the last message
+is saved: earlier messages, tool calls and their output (command output, file
+contents) are not. When you need code or output that a record mentions, read
+the file or run the command again.
 
 ## Recalled Memory Context
 Every turn, the UserPromptSubmit hook adds a `# Recalled Memory Context` block
@@ -1110,6 +1113,8 @@ it.
 ## Active RAG
 When prior context would help, run a search proactively. **Always invoke via
 `python -m n3memorycore_free_codex.n3memory --search "<keywords>"`**. Follow the user’s Codex approval settings.
+Where `python` is not a command (common on Linux and macOS), run the same
+command as `python3 -m`, also when a line shown to you says `python -m`.
 
 ## Cut Exchanges
 A Q-A exchange may end with a line like
@@ -1220,7 +1225,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 対象となる空でない発言・応答は、2文字の応答、5文字の発言、`ok`・`yes`・`thanks`のような定型応答も残します。最低文字数や定型語で落とすフィルターは設けず、文書化された変換・除外だけを適用します。長文を分割前に切り捨てる、チャンクを無言で落とす、似ているだけの本文を重複扱いすることは禁止します。
 
-文の境界は、空白が続く `.`・`!`・`?` と、空白を必要としない `。`・`！`・`？` です。接頭辞を付ける前の各チャンクは重なりを含めて `max_chars` 字以下にします。段落・文・固定幅、小さな上限、`chunk_text('x' * 10 + '\n\n' + 'y' * 400)` を試し、空でない本文がすべて残り、各チャンクが400字以下であることを証明します。空でないチャンクの中は正確な切り出しで保持し、空白だけのチャンクは前述のとおり番号付け前に捨てます。コードフェンスの置換は本文全体へ1回行い、インラインコードは保持します。監査にはサロゲート除去後のイベントが残りますが、保存拒否・秘密情報の除外時は残しません。
+文の境界は、空白が続く `.`・`!`・`?` と、空白を必要としない `。`・`！`・`？` です。接頭辞を付ける前の各チャンクは重なりを含めて `max_chars` 字以下にします。**重なりは語の先頭から始める**: 重なりの切れ目が ASCII の語の途中に落ちるとき（切れ目の前後の文字がどちらも ASCII の英数字か `_`）だけ、重なりをその中の最初の空白のあとから始める。空白がなければ（日本語、中国語の文など）、そのままにする。理由: 文字数だけで切ると、英語のチャンクの多くが語の断片（`ation of the …`）で始まり、断片は 1 つの語として全文検索の索引に入るが、どの質問にも当たらない。段落・文・固定幅、小さな上限、`chunk_text('x' * 10 + '\n\n' + 'y' * 400)` を試し、空でない本文がすべて残り、各チャンクが400字以下であることを証明します。空でないチャンクの中は正確な切り出しで保持し、空白だけのチャンクは前述のとおり番号付け前に捨てます。コードフェンスの置換は本文全体へ1回行い、インラインコードは保持します。監査にはサロゲート除去後のイベントが残りますが、保存拒否・秘密情報の除外時は残しません。
 
 単独運用でHTTP保存が失敗したら、同期の直接保存で補うか失敗を報告します。接続運用では§3の接続先確認とローカルDBへ退避しない規定を守ります。Codexの空白・null本文は§4に従い、Stopで届いた応答は保存できます。§4のCodexイベントの項目を使い、会話ログを再読込したり、空のイベントに本文を補ったりしません。
 
@@ -1231,7 +1236,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 除外されたターンも含めて、Stop で30日より古い監査の受け取り印と除外の目印を削除します。データフォルダの前回の片づけ時刻を使い、24時間に1回を上限とします。明示的な --stop では毎回片づけます。
 
-設定読込・検索・保存の前に `ts`・`hook`・`raw`・`payload` のUTF-8 JSONLを追記します。`raw` は先頭4,096文字、`payload` にはコードを含むサロゲート除去後のイベント全体が入ります。監査ログは私的なデータです。50 MBを超えたらStopおよび `--stop` で `audit.log.1` に移します。どちらのフックでも監査ログの書き込み失敗を最上位の `systemMessage` と標準エラーで報告し、保存対象の本文の処理は続けます。応答の保存に成功した Stop は、終了コード0でこの警告を返せます。
+設定読込・検索・保存の前に `ts`・`hook`・`raw`・`payload` のUTF-8 JSONLを追記します。`raw` は先頭4,096文字、`payload` にはコードを含むサロゲート除去後のイベント全体が入ります。監査ログは私的なデータです。**`audit.log` を読めるのはユーザーだけにする**（コードブロックや認証情報を含む、すべての発言の生の文が入るため。同じフォルダにはデータベースもある）: `_append_audit` はログを `0600` で作り、`~/.n3mc-free-codex` と `~/.n3mc-free-codex/.memory` を `0700` に保つ。以前の版が作ったフォルダ、`audit.log`、`audit.log.1` からは、書き込みのたびにグループとその他のビットを外す（POSIX）。`chmod` の失敗は無視する（書き込みは続ける）。50 MBを超えたらStopおよび `--stop` で `audit.log.1` に移します。どちらのフックでも監査ログの書き込み失敗を最上位の `systemMessage` と標準エラーで報告し、保存対象の本文の処理は続けます。応答の保存に成功した Stop は、終了コード0でこの警告を返せます。
 
 単独運用では発言フックが件数を限って修復を試み、発言自身が検索に出ないよう保存前に検索します。Stopは届いた応答だけを保存します。空白のみ・nullの本文は検索とDB保存を省きます。接続運用は§3に従い、ローカルに監査を残し、発言では先に検索し、対象の発言・応答は確認済みの接続先に保存します。届かなかったStopの本文は自動復旧の対象外です。
 
@@ -1340,7 +1345,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 
 ---
 
-## 6. 自律評価（[N3MC v1.10.1 Evidence Report]）
+## 6. 自律評価（[N3MC v1.11.0 Evidence Report]）
 
 > **実装完了の定義**: 以下のテスト 1〜6 を自律実施 → `n3mc-free-codex --init` 実行→ テスト 7 の 1（フック登録の確認）を実施 → 満点（⭐⭐⭐⭐⭐）で報告するまでが「実装完了」。テスト 7 の 2・3 は、プロジェクトの外で新しく開いたセッションが要るので「再起動後の確認」とし、実装完了の条件にも、報告の「未確認」「不合格」にも数えない（報告では、再起動後に利用者が見る点として 1〜2 行で案内するだけにする）。テスト 8〜10 はセッション中の実動作（`--search` 実行・フック発火・会話ターン）で自動的に確認される。すべての手順が完了して初めて実装完了とみなす。
 
@@ -1358,7 +1363,7 @@ python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>
 > - 利用者が「再起動しました」と送ってきたら、その発言が保存されたこと（この製品の `--list` に `[user]` の行が出る）と、そのターンに `# Recalled Memory Context` が入ったことを確かめ、記憶が働いているかを短く伝える。続けて、次にすること（指示書の末尾の「付録：推奨開発ワークフロー」のフェーズ 2 に進み、そこにあるプロンプトを順に貼る）を案内する。
 
 
-実装完了後、以下のテストを自律実行し、不合格の原因を修正して、満点（⭐⭐⭐⭐⭐）を目標に **N3MC v1.10.1 Evidence Report** で結果を報告せよ。§7の自動テストも実行する。利用可能なツールで実行できるテスト入力・確認コマンドは自分で実行し、利用者に代行させない。
+実装完了後、以下のテストを自律実行し、不合格の原因を修正して、満点（⭐⭐⭐⭐⭐）を目標に **N3MC v1.11.0 Evidence Report** で結果を報告せよ。§7の自動テストも実行する。利用可能なツールで実行できるテスト入力・確認コマンドは自分で実行し、利用者に代行させない。
 
 **実装完了の定義**: 隔離環境のテストを実行し、フック登録を検証する。利用者がフックを確認して信頼した後、実機フックの動作とチャットをまたぐ検索を確認する。§6の各項目の根拠と結果、および§7のテスト結果をEvidence Reportに記録し、登録・信頼・実機動作・自動テストを分けて報告する。実行できない試験も必須の未完了項目として残し、妨げている条件を示し、条件が揃ったら再実行する。時間やツールの制約、部分試験の成功を理由に確認項目を削除・免除しない。満点は目標であり、あらかじめ決めた結果ではない。不合格・スキップ・未確認は明記し、必須の確認に不合格や未確認が残る間は、満点・検証完了と報告しない。
 
@@ -1573,6 +1578,7 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | `TestRender` | `saved=` がローカル時刻、版の一文、省略の行に `--show-turn`、知らせが先頭に出る、弱い候補が Top matches の後、Q-A の往復の前に `## Possibly related (weak matches — may be unrelated)` の下に出て、番号は Top matches から続く、Top matches が 0 件なら `_No relevant memories found._` の後に弱い候補の見出しが出る（行は `[1]` から）、弱い候補がなければその見出しは出ない、`astimezone()` が `OSError` を投げる時刻（`1969-12-31T00:00:00+00:00`）の `saved=` は UTC の時刻に `(UTC+0000)` を付けて出る |
 | `TestServerDecision` | 正常／`code_version` 違い／別のフォルダ／`root` なしで確かめられない、`/shutdown` を先に使う、`root` が違えば 403、死んだ PID ファイルは待たない、PID ファイルのサーバーが別のポートで待ち受けていて、その `/health` がこのフォルダを返すときは、そのポートに `/shutdown` を送り、60 秒待たずに新しいサーバーを起動する。別の `root` を返すポートには `/shutdown` を送らない。`Host` の確認は、いまの `config.json` ではなく、サーバーが待ち受けているポートを使う |
 | `TestRecallThread` | `session_id` の違う 2 つのセッションの往復を交互に保存したとき、`--recall-thread` の前後のターンは起点と同じ `session_id` のものだけ。起点の最初の行に `session_id` がなければ起点のターンだけを出す |
+| `TestAuditLogIsPrivate` | （POSIX）umask `002` でも、新しい `audit.log` は `0600`、`~/.n3mc-free-codex` と `~/.n3mc-free-codex/.memory` は `0700`。以前の版が作った `0775` のフォルダと `0664` の `audit.log`・`audit.log.1` は、書き込みのあと `0600` / `0700` になる。`chmod` の失敗では書き込みは失敗しない |
 | `TestHousekeeping` | `--stop` で30日を超えた除外印と監査受領印を削除し、上限を超えた監査ログをローテーションする |
 | `TestNotices` | `notices.json` の `last_shown` が文字列や壊れた値でも `_take_notices` は例外にならず、知らせを出して `last_shown` を今の時刻にする |
 | `TestServerStart` | 待っている間に終了した子プロセスでは待つのをすぐやめ、`server.log` を示す `server_start_failed` を出す、失敗から 5 分以内は新たに起動しない、あとで起動に成功したら知らせとマーカーが消える、60 秒たってもまだ起動中の PID ファイルのプロセスは入れ替えも重複起動もしない、`Popen` にプラットフォームに応じた切り離しのフラグが渡り stderr が `server.log` に行く（プロセスの作成は偽物に差し替え）、PID ファイルもサーバーもない状態で同時に始めた 2 つの `ensure_server` は `Popen` を 1 回だけ呼ぶ、予約した側の `Popen` が例外を出すと予約は消え、あとの呼び出しが起動できる、負けた側は PID ファイルを書き換えない、60 秒未満の空の PID ファイルは起動中とみなす、`Popen` に渡る `cwd` がデータフォルダ（`HOME_DIR`）になる（その場で動かすチェックアウトではそのフォルダ） |
@@ -1685,7 +1691,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 モデルを **Sol** に設定し、以下を貼り付けてください。
 
 ```
-この指示書に従って N3MemoryCore を実装してください。了承済みのインストールとフック登録まで行い、私が確認して信頼する対象の2フックを示してください。信頼後は§6（§6.1〜§6.2を含む）と§7を自律実行し、N3MC v1.10.1 Evidence Reportで報告してください。テスト入力と確認コマンドも自分で実行してください。
+この指示書に従って N3MemoryCore を実装してください。了承済みのインストールとフック登録まで行い、私が確認して信頼する対象の2フックを示してください。信頼後は§6（§6.1〜§6.2を含む）と§7を自律実行し、N3MC v1.11.0 Evidence Reportで報告してください。テスト入力と確認コマンドも自分で実行してください。
 ```
 
 Codexが了承済みの範囲でコード生成・隔離確認・インストール・登録を行います。利用者が2フックを確認して信頼した後、Codexが実機評価と自動テストを実行します。コード生成やCLIの簡易試験だけを自動記憶の動作確認の代わりにしません。Evidence Reportを確認してフェーズ2へ進みます。
@@ -1729,7 +1735,7 @@ N3MemoryCore について：
 3. 不正な入力：--buffer - へ不正なUTF-8を渡し、発言フックへ壊れたJSON、応答フックへ一致しない session_id と thread_id を渡します。各コマンドが終了コード1になり、標準出力が空で、標準エラーに理由を出すことを確認します。--search の逆転した日時範囲は終了コード2になることを確認します。無効な入力でDBと監査ログが変わらず、入力を訂正して再試行すると終了コード0で保存または検索できることを確認します。
 4. サーバー確認の異常：試験用HTTPサーバーの /health で root を配列などの不正な型で返すと、フォルダ未確認の通知が出て、単独運用の --buffer は終了コード0でローカルに保存することを確認します。不正応答を返したサーバーへ送る要求は GET /health のみです。サーバー準備中の PermissionError も隔離試験で再現し、--buffer と両フックが直接保存へ進めることを確認します。
 
-必要に応じて修正し、対象の異常系と復旧後の再試行をもう一度実行してください。結果を N3MC v1.10.1 Evidence Report に追記してください。後続の確認がすべて終わるまで、試験用フックと試験データを保持してください。
+必要に応じて修正し、対象の異常系と復旧後の再試行をもう一度実行してください。結果を N3MC v1.11.0 Evidence Report に追記してください。後続の確認がすべて終わるまで、試験用フックと試験データを保持してください。
 ```
 
 4 つとも完了したらフェーズ 3 に進んでください。
