@@ -112,11 +112,42 @@ def lock(path, *, timeout=10, stale=10):
             pass
 
 
+def _strip_group_other(path):
+    """POSIX: take the group and other bits off ``path`` (an earlier version may have made it 0664 / 0775).
+    A failing chmod is ignored."""
+    if os.name == "nt":
+        return
+    try:
+        mode = os.stat(path).st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(path, mode & 0o700)
+    except OSError:
+        pass
+
+
+def _private_dirs(log):
+    """The log's folder (``.memory``) and the data folder above it: created 0700 and kept 0700."""
+    log = Path(log)
+    folders = (log.parent.parent, log.parent) if log.parent.name == ".memory" else (log.parent,)
+    for folder in folders:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _strip_group_other(folder)
+
+
+def _open_private_append(path):
+    """Open ``path`` for appending; a new file is created 0600 (only the user can read audit.log)."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600),
+                     "ab", buffering=0)
+
+
 def _append_audit(row):
-    with AUDIT_LOG.open("ab") as stream:
+    _private_dirs(AUDIT_LOG)
+    with _open_private_append(AUDIT_LOG) as stream:
         stream.write((json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8"))
         stream.flush()
         os.fsync(stream.fileno())
+    _strip_group_other(AUDIT_LOG)
+    _strip_group_other(AUDIT_LOG.with_name("audit.log.1"))
 
 
 def _rotate_audit():
