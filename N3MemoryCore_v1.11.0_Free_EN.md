@@ -1770,15 +1770,6 @@ How many points out of 10 does N3MemoryCore score as a memory system and RAG?
 Please generate a scorecard with separate scores for the memory system and RAG.
 ```
 
-When ① is done, paste ② in the same session.
-
-②
-```
-In N3MemoryCore, reduce the cases where, when the fact asked about is not stored, records that are only related are presented as the basis for the answer.
-CPU only. Keep the existing CLI and hooks compatible, and keep the rate at which the right record is in the top 3.
-The method is up to you. Show the number of wrongly presented answers, the top-3 results and the search time before and after the change.
-```
-
 Astra will actually execute commands and generate a scorecard with two axes: **Memory System** (save, persistence, deduplication) and **RAG** (search accuracy, ranking, noise resilience).
 
 > **Review**: Score the memory system and RAG separately and identify concrete improvements.
