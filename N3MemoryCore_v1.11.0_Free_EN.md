@@ -1,4 +1,4 @@
-# N3MemoryCore Free for Codex v1.10.1 [Immutable Memory]
+# N3MemoryCore Free for Codex v1.11.0 [Immutable Memory]
 > A NeuralNexusNote™ product
 
 A local conversation memory for Codex. Two command hooks record the turn and retrieve related memories. SQLite commits each standalone save synchronously.
@@ -153,7 +153,7 @@ n3mc-free-codex/
 ├── pyproject.toml
 ├── README.md / README_JP.md
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v1.10.1_Free_EN.md / _JP.md
+├── N3MemoryCore_v1.11.0_Free_EN.md / _JP.md
 ├── n3memorycore_free_codex/
 │   ├── __init__.py
 │   ├── paths.py
@@ -189,7 +189,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "n3memorycore-free-codex"
-version = "1.10.1"
+version = "1.11.0"
 description = "Persistent hybrid-search memory store for Codex (Free Edition)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -1086,7 +1086,7 @@ Invalid UTF-8, malformed JSON, and conflicting `session_id` and `thread_id` each
 During source generation, place the block below in the installation checkout's `AGENTS.md`. Preserve everything outside it. Update a prior block only when its contents match a shipped template. Keep hand-edited blocks and tell the user if one needs review. Hook execution and CLI use read or write memory through the data folder. Codex reads the guidance from the project file.
 
 ````markdown
-<!-- n3mc-free-codex-behavior v2 -->
+<!-- n3mc-free-codex-behavior v3 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
@@ -1096,7 +1096,10 @@ The UserPromptSubmit and Stop hooks save eligible nonblank messages supplied
 by Codex. Honor explicit no-save requests and keep credential-bearing events
 out of memory and the audit log. Fenced code is replaced with `[code omitted]`
 in memory. Do not duplicate a hook save with `--buffer`. Make no
-acknowledgment when a save succeeds.
+acknowledgment when a save succeeds. Of each Codex turn only the last message
+is saved: earlier messages, tool calls and their output (command output, file
+contents) are not. When you need code or output that a record mentions, read
+the file or run the command again.
 
 ## Recalled Memory Context
 Every turn, the UserPromptSubmit hook adds a `# Recalled Memory Context` block
@@ -1116,6 +1119,8 @@ it.
 ## Active RAG
 When prior context would help, run a search proactively. **Always invoke via
 `python -m n3memorycore_free_codex.n3memory --search "<keywords>"`**. Follow the user’s Codex approval settings.
+Where `python` is not a command (common on Linux and macOS), run the same
+command as `python3 -m`, also when a line shown to you says `python -m`.
 
 ## Cut Exchanges
 A Q-A exchange may end with a line like
@@ -1227,7 +1232,7 @@ The registered hooks and their CLI compatibility entries share text extraction a
 
 Keep every eligible nonblank prompt and reply, including two-character replies, five-character prompts, and routine responses such as `ok`, `yes` and `thanks`. Do not add minimum-length or routine-response filters. Apply only the documented transformations and exclusions. Never truncate long messages before chunking, silently drop a chunk, or deduplicate merely similar text.
 
-Sentence boundaries include `.`, `!` and `?` followed by whitespace, and `。`, `！` and `？` without requiring whitespace. Every unprefixed chunk, including overlap, is at most `max_chars` characters. Test paragraph, sentence and hard-window paths, small limits, and `chunk_text('x' * 10 + '\n\n' + 'y' * 400)` to prove that all nonblank content survives and no chunk exceeds 400 characters. Preserve exact slices inside nonblank chunks; discard whitespace-only chunks before numbering as specified above. Fenced code is replaced once over the complete message, while inline code is kept. The audit contains the sanitized event unless the privacy or secret exclusion suppresses it.
+Sentence boundaries include `.`, `!` and `?` followed by whitespace, and `。`, `！` and `？` without requiring whitespace. Every unprefixed chunk, including overlap, is at most `max_chars` characters. **The overlap starts at a word**: when the cut of the overlap falls inside an ASCII word (the characters on both sides of it are ASCII letters, digits or `_`), the overlap starts after its first whitespace instead; an overlap without whitespace (Japanese or Chinese text, for example) is kept. Why: cut by count alone, many English chunks began with a word fragment (`ation of the …`), which goes into the full-text index as a word of its own and matches no query. Test paragraph, sentence and hard-window paths, small limits, and `chunk_text('x' * 10 + '\n\n' + 'y' * 400)` to prove that all nonblank content survives and no chunk exceeds 400 characters. Preserve exact slices inside nonblank chunks; discard whitespace-only chunks before numbering as specified above. Fenced code is replaced once over the complete message, while inline code is kept. The audit contains the sanitized event unless the privacy or secret exclusion suppresses it.
 
 A standalone failed HTTP save must use the direct synchronous fallback or report failure; connected saves use the verified target and the no-local-fallback rule of §3. Blank/null Codex bodies follow §4; the Stop event can still save the supplied reply. Use the Codex event fields defined in §4; do not replay transcripts or invent a body for an empty event.
 
@@ -1238,7 +1243,7 @@ A standalone failed HTTP save must use the direct synchronous fallback or report
 
 Prune audit receipts and exclusion markers older than 30 days on Stop, including excluded turns. Use the data folder’s last cleanup timestamp to run at most once every 24 hours. An explicit --stop runs cleanup every time.
 
-Append a UTF-8 JSONL record with keys `ts`, `hook`, `raw`, `payload` before loading config, searching or saving. `raw` contains up to 4,096 characters; `payload` contains the full sanitized event, including code. This is private data. On Stop and `--stop`, rotate `audit.log` to `audit.log.1` once it exceeds 50 MB. On either hook, report an audit write failure in the top-level `systemMessage` and on stderr, and continue processing any eligible body. A Stop that saves the reply successfully can return this warning with exit code 0.
+Append a UTF-8 JSONL record with keys `ts`, `hook`, `raw`, `payload` before loading config, searching or saving. `raw` contains up to 4,096 characters; `payload` contains the full sanitized event, including code. This is private data. **Only the user can read `audit.log`** (it holds the raw text of every message, code blocks and credentials included; the folder also holds the database): `_append_audit` creates the log with mode `0600` and keeps `~/.n3mc-free-codex` and `~/.n3mc-free-codex/.memory` at `0700`; on every write it takes the group and other bits off the folders, `audit.log` and `audit.log.1` an earlier version made (POSIX). A failing `chmod` is ignored (the write goes on). On Stop and `--stop`, rotate `audit.log` to `audit.log.1` once it exceeds 50 MB. On either hook, report an audit write failure in the top-level `systemMessage` and on stderr, and continue processing any eligible body. A Stop that saves the reply successfully can return this warning with exit code 0.
 
 A standalone prompt performs best-effort bounded repair, then searches before saving so it cannot recall itself. The Stop hook saves only the reply supplied by Codex. A blank/null body skips search and DB work. In connected mode follow §3: audit locally, search first on prompts, and save eligible prompt/reply chunks to the verified target. An absent Stop event cannot be recovered automatically.
 
@@ -1347,7 +1352,7 @@ After computing scores, `hybrid_search` shapes the results in the following orde
 
 ---
 
-## 6. Autonomous evaluation ([N3MC v1.10.1 Evidence Report])
+## 6. Autonomous evaluation ([N3MC v1.11.0 Evidence Report])
 
 > **Definition of "implementation complete"**: Run tests 1–6 below and the §7 suite in isolation, then verify hook registration in test 7. After the user has trusted the hooks, verify the live behavior in §§6.1–6.2 and tests 8–10. Report failures, skips and unverified checks in the Evidence Report.
 
@@ -1366,7 +1371,7 @@ After computing scores, `hybrid_search` shapes the results in the following orde
 > - **Do not write that tests were skipped because git is missing.** git is not required: the tests that need git check names inside git repositories, which do not arise on a PC without git. Report the other skipped tests as usual.
 
 
-After implementation, autonomously run the following tests, resolve failures, and report the results in the **N3MC v1.10.1 Evidence Report**, aiming for full marks (⭐⭐⭐⭐⭐). Run §7 automated tests as well. Perform test inputs and verification commands yourself wherever the available tools permit; do not delegate executable checks to the user.
+After implementation, autonomously run the following tests, resolve failures, and report the results in the **N3MC v1.11.0 Evidence Report**, aiming for full marks (⭐⭐⭐⭐⭐). Run §7 automated tests as well. Perform test inputs and verification commands yourself wherever the available tools permit; do not delegate executable checks to the user.
 
 Use one disposable data root and a free loopback port per server. Reuse the model cache and resident server. Run tests against isolated hooks and do not change the real client settings. Record each result with the evidence, including failures and unverified steps.
 
@@ -1580,6 +1585,7 @@ Embeddings are replaced with deterministic fake vectors built from `zlib.crc32` 
 | `TestRender` | `saved=` is local time; the versions sentence; the omission line contains `--show-turn`; notices appear at the top; weak rows appear under `## Possibly related (weak matches — may be unrelated)` after Top matches and before the Q-A exchanges, numbered on from Top matches; with no top matches, `_No relevant memories found._` is followed by the weak-matches heading (rows from `[1]`); no weak heading when there are no weak rows; for a time where `astimezone()` raises `OSError` (`1969-12-31T00:00:00+00:00`), `saved=` shows the UTC time with `(UTC+0000)` |
 | `TestServerDecision` | Healthy / different `code_version` / another folder / no `root` and unverifiable; uses `/shutdown` first; 403 when `root` differs; does not wait on a dead PID file; when the PID-file server listens on another port whose `/health` reports this folder, `/shutdown` goes to that port and a new server starts without the 60-second wait; a port reporting another `root` gets no `/shutdown`; the `Host` check uses the port the server listens on, not the current `config.json` |
 | `TestRecallThread` | With exchanges of two sessions with different `session_id`s saved alternately, the turns before and after in `--recall-thread` are only those with the target's `session_id`; when the target's first row has no `session_id`, only the target turn is printed |
+| `TestAuditLogIsPrivate` | (POSIX) even with umask `002` a new `audit.log` is `0600` and `~/.n3mc-free-codex` and `~/.n3mc-free-codex/.memory` are `0700`; folders at `0775` and `audit.log` / `audit.log.1` at `0664` from an earlier version are `0600` / `0700` after a write; a failing `chmod` does not fail the write |
 | `TestHousekeeping` | `--stop` removes exclusion markers and audit receipts older than 30 days and rotates the audit log when it exceeds the configured limit |
 | `TestNotices` | When `last_shown` in `notices.json` is a string or a damaged value, `_take_notices` raises no exception, shows the notice and sets `last_shown` to now |
 | `TestServerStart` | A child that exits during the wait stops the wait at once and emits `server_start_failed` naming `server.log`; within 5 minutes of a failure no new start is attempted; a later successful start clears the notice and the marker; a PID-file process still starting after 60 s is neither replaced nor duplicated; `Popen` gets the detach flags for the platform and stderr goes to `server.log` (process creation replaced by a fake); two `ensure_server` calls started together with no PID file and no server call `Popen` once; when the reserving call's `Popen` raises, the reservation is removed and a later call can start the server; the call that lost never rewrites the PID file; an empty PID file younger than 60 s counts as starting; the `cwd` passed to `Popen` is the data folder (`HOME_DIR`) (for a source checkout run in place, that folder) |
@@ -1694,7 +1700,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 Set the model to **Sol** and paste the following:
 
 ```
-Please implement N3MemoryCore according to this specification. Complete the authorized installation and hook registration, show me the two hooks to review and trust, then autonomously execute sections 6 (including 6.1–6.2) and 7 and report the N3MC v1.10.1 Evidence Report. Run the test inputs and verification commands yourself.
+Please implement N3MemoryCore according to this specification. Complete the authorized installation and hook registration, show me the two hooks to review and trust, then autonomously execute sections 6 (including 6.1–6.2) and 7 and report the N3MC v1.11.0 Evidence Report. Run the test inputs and verification commands yourself.
 ```
 
 Codex completes generation, isolated checks, installation and registration within the authorized scope. The user reviews and trusts the two hooks; Codex then performs the live and automated evaluations. Do not substitute code generation or CLI smoke tests for verified automatic memory. Proceed to Phase 2 after reading the Evidence Report.
@@ -1739,7 +1745,7 @@ Use a dedicated temporary data root, SQLite database, and available loopback por
 3. Invalid input: Send invalid UTF-8 to --buffer -, malformed JSON to the prompt hook, and conflicting session_id and thread_id fields to the Stop hook. Each command must exit 1 with empty stdout and a diagnostic on stderr. Check that a reversed --search date range exits 2. Confirm that the invalid attempts leave the DB and audit log unchanged, then correct each input and verify that the retry exits 0 and saves or searches as expected.
 4. Bad health response: Have a test HTTP server return a root of the wrong type, such as an array, from /health. Check that the folder is reported as unverified and that standalone --buffer exits 0 and saves locally. The only request to the server returning the malformed response must be GET /health. Also inject a PermissionError during server preparation in an isolated test and verify that --buffer and both hooks proceed to direct saving.
 
-Make any necessary corrections, then repeat the affected failure and recovery checks. Append the results to the N3MC v1.10.1 Evidence Report. Retain test hooks and test data until all subsequent checks are complete.
+Make any necessary corrections, then repeat the affected failure and recovery checks. Append the results to the N3MC v1.11.0 Evidence Report. Retain test hooks and test data until all subsequent checks are complete.
 ```
 
 Once all 4 are done, proceed to Phase 3.
