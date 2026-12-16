@@ -29,6 +29,8 @@ By using this software, you agree to the terms above.
 
 ### Generate in Codex
 
+> **Generate from this spec only (spec first)**: When generating anew from this specification, on Windows and Ubuntu alike, build the code and tests from the attached specification (the copy placed in the folder) and nothing else. Do not download, open, consult or copy any existing implementation of this product or its variants — including GitHub repositories, tags and releases, published packages, and copies in other local folders — not even to compare with or verify the spec. If the spec is missing something or contradicts itself, tell the user instead of filling the gap from an existing implementation. Downloading the dependencies and the embedding model is not covered by this restriction. "Install from source" below is a separate way to install that does not generate from this spec; use it only when the user chooses it.
+
 1. Install Python 3.10 or newer and use a Codex client with command hooks. Open a dedicated empty folder or the existing Free Codex checkout in Codex. The editable installation continues to use that folder.
 2. Place this specification in the folder. Ask Codex: “Implement N3MemoryCore Free for Codex according to this specification. Generate the code here, install it in the selected Python environment, then register and verify both hooks in this Codex user's settings. Use disposable test data and show me the hooks to trust after registration.”
 3. Codex checks the destination, generates the files, and uses disposable data for checks that can run before hook trust. For an existing checkout, preserve unrelated files and recoverable local changes. The request above proceeds through step 4. Stop after generation and isolated testing if the user explicitly requests that scope.
@@ -128,7 +130,7 @@ In connected mode, back up the memory DB using the target product’s procedure.
 
 > **Generate in the main session; do not delegate to subagents.** The AI that implements this specification writes the code, the tests and every change to them itself, in the session the user is watching. Do not hand the implementation, a regeneration, the fixes or the tests to subagents (background agents, the Task / Agent tools): a subagent sees only the brief it is given, not this whole specification and the user's intent, it cannot ask the user, and its report sounds equally sure whether it is right or wrong. Use subagents only for read-only work (searching, comparing, reviewing), and check their findings in the main session before anything is changed.
 
-The implementation specification is the product deliverable. The user has their own Codex generate the code, install it and verify it from this document; reference code is optional. Setup checks, acceptance criteria and verification procedures are part of that deliverable. Do not delete, shorten or waive them without the user's explicit instruction. When adapting the host integration, preserve every applicable check with Codex-specific commands and expected results. Code-generation explanations and implementation constraints belong here; development history and internal review or repair notes do not.
+The implementation specification is the product deliverable. The user has their own Codex generate the code, install it and verify it from this document; for a new generation, the code and tests are built from this document alone, without fetching or consulting any existing implementation. Setup checks, acceptance criteria and verification procedures are part of that deliverable. Do not delete, shorten or waive them without the user's explicit instruction. When adapting the host integration, preserve every applicable check with Codex-specific commands and expected results. Code-generation explanations and implementation constraints belong here; development history and internal review or repair notes do not.
 
 Durability has priority: commit each eligible save physically before returning. N3MC preserves the conversation-history layer of episodic memory across chats; standing user instructions and external-tool integrations are separate. Automatic hooks save the conversation without requiring the model to decide which messages to retain. The documented code, privacy and secret exclusions in §5 still apply.
 
@@ -307,7 +309,7 @@ Examples a user might configure:
 | Japanese-specialised | `cl-nagoya/sup-simcse-ja-base` | 768 |
 | English, smaller / faster | `intfloat/e5-small-v2` | 384 |
 
-**⚠️ Vector dimension constraint**: `memories_vec` is created with a fixed `float[768]` dimension. Switching to a model with a different vector size requires dropping and recreating the vec table (and re-embedding every record). The reference implementation only supports same-dimension switches without manual intervention.
+**⚠️ Vector dimension constraint**: `memories_vec` is created with a fixed `float[768]` dimension. Switching to a model with a different vector size requires dropping and recreating the vec table (and re-embedding every record). This design only supports same-dimension switches without manual intervention.
 
 **Upgrade procedure (same-dimension model swap)**:
 1. Edit `~/.n3mc-free-codex/config.json` → set `embed_model` to the new model name.
@@ -315,7 +317,7 @@ Examples a user might configure:
 3. The next `/repair` detects the model mismatch (`meta.embed_model`, §3.5 "Index metadata") and shows the notice `embed_model_mismatch`. The stored vectors are still from the OLD model, so search quality is degraded until they are re-made.
 4. Run `n3mc-free-codex --reembed`: it re-embeds every record with the new model (resumable; §3.5). Deleting a marker and running `n3mc-free-codex --repair` does **not** re-make vectors: `--repair` only adds missing ones.
 
-**⚠️ Different-dimension model swap**: NOT supported by the reference implementation without manual SQL. Drop the `memories_vec` table, recreate it with the new dimension, delete the `embed_model`, `embed_dim` and `embed_model_at` rows of `meta`, then run `n3mc-free-codex --reembed`. (`--reembed` on its own refuses a model whose dimension differs from the table's.)
+**⚠️ Different-dimension model swap**: NOT supported without manual SQL. Drop the `memories_vec` table, recreate it with the new dimension, delete the `embed_model`, `embed_dim` and `embed_model_at` rows of `meta`, then run `n3mc-free-codex --reembed`. (`--reembed` on its own refuses a model whose dimension differs from the table's.)
 
 ### Inter-module Imports
 Use proper package-relative imports (no `sys.path` hacks). Inside the package:
@@ -536,7 +538,7 @@ The standalone search ignores legacy cross-encoder settings in `config.json`.
 - `dedup_threshold` and `context_char_limit` from v1.3.x are **removed**. If they remain in an existing `config.json`, they are ignored (no need to delete them).
 - Write values without quotes (`"vector_min_cos": 0.83`). Values of the wrong type or outside the allowed range are ignored (§3.5 "Allowed values").
 - Editing `config.json` changes `code_version`, so the next command automatically restarts the server and the new values take effect.
-- Internal processing parameters such as KNN fetch count (K value) and `--repair` batch size are left to the implementer's discretion. The K value must stay within sqlite-vec's limit of 4,096 for every allowed `search_result_limit` (the reference code uses `3 × search_result_limit`; §3.5 "Allowed values").
+- Internal processing parameters such as KNN fetch count (K value) and `--repair` batch size are left to the implementer's discretion. The K value must stay within sqlite-vec's limit of 4,096 for every allowed `search_result_limit` (the default is `3 × search_result_limit`; §3.5 "Allowed values").
 
 
 > **Team sharing: not supported.** The CLI always connects to `127.0.0.1:<server_port>` (there is no setting for a remote server address), the server has no authentication or encryption, and it rejects requests whose `Host` header is not local or that carry an `Origin` header (§3 "Resident FastAPI Server"). Keep `bind_host` at its default. Sharing one memory DB across a team would need a different design.
@@ -886,7 +888,7 @@ Users edit `config.json` by hand (e.g. to tune `vector_min_cos`), so assume it m
 
 - "Integer" means a JSON integer (`2000`). A float such as `2000.0` is **not** accepted, even when its value is whole: these keys are used as slice bounds and counts (`user_text[:search_query_max_chars]`): accepting `2000.0` would make every `--hook-submit` fail with `TypeError` before searching, and the user message would never reach the DB (it would only be in `audit.log`). A negative `server_port` or `half_life_days: 0` must not pass the check either.
 - Out-of-range values are treated exactly like wrongly typed ones: that key alone uses its default and the `config_type` notice names it.
-- **Why `search_result_limit` stops at 1365**: the reference code's vector search asks sqlite-vec for `k = 3 × search_result_limit` neighbours, and sqlite-vec refuses a `k` above 4,096. With 1366 or more, every vector search would return nothing (sqlite-vec: "k value in knn query too large"; only a log warning) and the search would go on with keyword hits only. 3 × 1365 = 4,095 is the largest value that works.
+- **Why `search_result_limit` stops at 1365**: the vector search asks sqlite-vec for `k = 3 × search_result_limit` neighbours, and sqlite-vec refuses a `k` above 4,096. With 1366 or more, every vector search would return nothing (sqlite-vec: "k value in knn query too large"; only a log warning) and the search would go on with keyword hits only. 3 × 1365 = 4,095 is the largest value that works.
 
 **Writing `config.json`**:
 
