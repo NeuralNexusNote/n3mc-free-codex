@@ -1,4 +1,4 @@
-# N3MemoryCore Free for Codex v1.11.1 [Immutable Memory]
+# N3MemoryCore Free for Codex v1.11.2 [Immutable Memory]
 > A NeuralNexusNote™ product
 
 A local conversation memory for Codex. Two command hooks record the turn and retrieve related memories. SQLite commits each standalone save synchronously.
@@ -157,7 +157,7 @@ n3mc-free-codex/
 ├── pyproject.toml
 ├── README.md / README_JP.md
 ├── LICENSE / NOTICE / CHANGELOG.md / PHILOSOPHY.md
-├── N3MemoryCore_v1.11.1_Free_EN.md / _JP.md
+├── N3MemoryCore_v1.11.2_Free_EN.md / _JP.md
 ├── n3memorycore_free_codex/
 │   ├── __init__.py
 │   ├── paths.py
@@ -193,7 +193,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "n3memorycore-free-codex"
-version = "1.11.1"
+version = "1.11.2"
 description = "Persistent hybrid-search memory store for Codex (Free Edition)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -1356,7 +1356,7 @@ After computing scores, `hybrid_search` shapes the results in the following orde
 
 ---
 
-## 6. Autonomous evaluation ([N3MC v1.11.1 Evidence Report])
+## 6. Autonomous evaluation ([N3MC v1.11.2 Evidence Report])
 
 > **Definition of "implementation complete"**: Run tests 1–6 below and the §7 suite in isolation, then verify hook registration in test 7. After the user has trusted the hooks, verify the live behavior in §§6.1–6.2 and tests 8–10. Report failures, skips and unverified checks in the Evidence Report.
 
@@ -1375,7 +1375,7 @@ After computing scores, `hybrid_search` shapes the results in the following orde
 > - **Do not write that tests were skipped because git is missing.** git is not required: the tests that need git check names inside git repositories, which do not arise on a PC without git. Report the other skipped tests as usual.
 
 
-After implementation, autonomously run the following tests, resolve failures, and report the results in the **N3MC v1.11.1 Evidence Report**, aiming for full marks (⭐⭐⭐⭐⭐). Run §7 automated tests as well. Perform test inputs and verification commands yourself wherever the available tools permit; do not delegate executable checks to the user.
+After implementation, autonomously run the following tests, resolve failures, and report the results in the **N3MC v1.11.2 Evidence Report**, aiming for full marks (⭐⭐⭐⭐⭐). Run §7 automated tests as well. Perform test inputs and verification commands yourself wherever the available tools permit; do not delegate executable checks to the user.
 
 Use one disposable data root and a free loopback port per server. Reuse the model cache and resident server. Run tests against isolated hooks and do not change the real client settings. Record each result with the evidence, including failures and unverified steps.
 
@@ -1704,7 +1704,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 Set the model to **Sol** and paste the following:
 
 ```
-Please implement N3MemoryCore according to this specification. Complete the authorized installation and hook registration, show me the two hooks to review and trust, then autonomously execute sections 6 (including 6.1–6.2) and 7 and report the N3MC v1.11.1 Evidence Report. Run the test inputs and verification commands yourself.
+Please implement N3MemoryCore according to this specification. Complete the authorized installation and hook registration, show me the two hooks to review and trust, then autonomously execute sections 6 (including 6.1–6.2) and 7 and report the N3MC v1.11.2 Evidence Report. Run the test inputs and verification commands yourself.
 ```
 
 Codex completes generation, isolated checks, installation and registration within the authorized scope. The user reviews and trusts the two hooks; Codex then performs the live and automated evaluations. Do not substitute code generation or CLI smoke tests for verified automatic memory. Proceed to Phase 2 after reading the Evidence Report.
@@ -1749,7 +1749,7 @@ Use a dedicated temporary data root, SQLite database, and available loopback por
 3. Invalid input: Send invalid UTF-8 to --buffer -, malformed JSON to the prompt hook, and conflicting session_id and thread_id fields to the Stop hook. Each command must exit 1 with empty stdout and a diagnostic on stderr. Check that a reversed --search date range exits 2. Confirm that the invalid attempts leave the DB and audit log unchanged, then correct each input and verify that the retry exits 0 and saves or searches as expected.
 4. Bad health response: Have a test HTTP server return a root of the wrong type, such as an array, from /health. Check that the folder is reported as unverified and that standalone --buffer exits 0 and saves locally. The only request to the server returning the malformed response must be GET /health. Also inject a PermissionError during server preparation in an isolated test and verify that --buffer and both hooks proceed to direct saving.
 
-Make any necessary corrections, then repeat the affected failure and recovery checks. Append the results to the N3MC v1.11.1 Evidence Report. Retain test hooks and test data until all subsequent checks are complete.
+Make any necessary corrections, then repeat the affected failure and recovery checks. Append the results to the N3MC v1.11.2 Evidence Report. Retain test hooks and test data until all subsequent checks are complete.
 ```
 
 Once all 4 are done, proceed to Phase 3.
