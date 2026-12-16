@@ -310,3 +310,27 @@ def test_connected_hook_checks_root_each_time_and_never_writes_local_db(target_s
     assert "Which file is open?" in paths.AUDIT_LOG.read_text(encoding="utf-8")
     if target_state != "ok":
         assert "memory search unavailable" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("prompt, folder", [
+    ("This is an app-generated request. Suggest the next message.", None),
+    ("Update the memory summary.", "memories_v2"),
+])
+def test_app_generated_request_and_reply_leave_nothing(prompt, folder, tmp_path, monkeypatch, capsys):
+    home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    cwd = {"cwd": str(home / folder)} if folder else {}
+    assert send("UserPromptSubmit", prompt, **cwd) == 0
+    assert send("Stop", "1. Next suggested message", **cwd) == 0
+    assert send("Stop", "1. Next suggested message", **cwd) == 0
+    assert capsys.readouterr().out == ""
+    assert not paths.AUDIT_LOG.exists() and not paths.DB_PATH.exists()
+    assert len(list(paths.MEMORY_DIR.glob("app_*"))) == 1 and not list(paths.MEMORY_DIR.glob("skip_*"))
+
+
+def test_worktree_under_codex_home_is_saved(offline, tmp_path, monkeypatch):
+    home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    assert send("UserPromptSubmit", "Fix the failing test.", cwd=str(home / "worktrees" / "a1" / "repo")) == 0
+    with n3memory.open_existing() as conn:
+        assert conn.execute("SELECT content FROM memories").fetchone()[0] == "[user] Fix the failing test."

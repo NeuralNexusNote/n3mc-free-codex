@@ -17,7 +17,7 @@ import json
 import math
 import sys
 
-from . import exclusion, paths
+from . import codex_app, exclusion, paths
 from .core import processor
 from .project import project_name
 
@@ -123,6 +123,13 @@ def handle(event, stream=None):
             reason = type(error).__name__
         paths.diagnostic(f"N3MC: invalid {event} input: {reason}")
         return 1
+    # Requests Codex's app wrote itself, and their replies, are not saved (no audit, no notice).
+    if event == PROMPT and codex_app.app_generated(body, payload.get("cwd")):
+        if not codex_app.mark(paths.MEMORY_DIR, session, turn):
+            paths.diagnostic("N3MC: could not mark an app-generated request; its reply may be saved.")
+        return 0
+    if event == STOP and codex_app.stop_is_app_generated(paths.MEMORY_DIR, session, turn, payload.get("cwd")):
+        return 0
     is_system = event == PROMPT and body.startswith(exclusion.SYSTEM_PROMPT_PREFIXES)
     if is_system:
         body = exclusion.strip_leading_reminders(body)
