@@ -162,6 +162,7 @@ n3mc-free-codex/
 │   ├── project.py
 │   ├── n3memory.py
 │   ├── codex_entry.py
+│   ├── codex_app.py             # Codex のアプリが作った依頼
 │   ├── codex_install.py
 │   ├── exclusion.py
 │   └── core/
@@ -1059,6 +1060,8 @@ Stop フックは、30日より古い監査の受け取り印と除外の目印�
 
 標準入力のUTF-8 JSONオブジェクトを1件読みます。`hook_event_name` があれば呼び出されたイベントと照合します。`session_id` を使い、ない場合は `thread_id` を使います。両方が null 以外で値が異なる場合、IDが空の場合、`turn_id` がない場合はエラーにします。本文は `UserPromptSubmit` で `prompt`、`Stop` で `last_assistant_message` です。nullや空白だけの本文では検索とDB保存を省きます。読み込み直後に孤立サロゲートを取り除きます。入れ子のオブジェクトも含め、重複キー、サロゲート除去で同じになるキー、有限の数値に変換できない値を含むイベントは、監査・検索・保存の前に終了コード1で拒否します。標準エラーの診断には入力本文を含めません。
 
+**Codex のアプリが作った依頼（`codex_app.py`）**: Codex のアプリは、利用者が書いていない依頼を `UserPromptSubmit` として送る。次の発言の提案（本文が、先頭の空白を除いて `This is an app-generated request` で始まる）と、Codex 自身の記憶のまとめ（`cwd` が Codex のホーム（`CODEX_HOME`、なければ `~/.codex`）の `memories` か `memories_v2`、またはその下のフォルダ）である。Codex のイベントには、これを示す項目はない。発言のフックは、イベントと ID を確かめたあと、システム入力の判定、除外の判定、`audit.log`、検索、保存、送信待ち（outbox）、サーバーへの送信より前に、このような発言を終了コード 0・出力なしで終える。`audit.log`、DB、送信待ちには何も書かず、知らせも出さない。その turn は、`MEMORY_DIR` に空の印のファイル `app_<sha256(session_id + "\0" + turn_id)>` を置いて覚える。印を書くときに、1 日より古い印を消す。印を書けないときは stderr に 1 行書き、そのまま終える。Stop のフックは、その turn の印があるとき（印を消す）か、`cwd` が記憶のフォルダのときに、同じ手順より前に同じように終える。これで、その turn の返答も保存されない。`cwd` とホームは、Windows の拡張長の形の接頭辞を外し（`\\?\C:\…` と `\\.\C:\…` は `C:\…`、`\\?\UNC\サーバー\共有` は `\\サーバー\共有`）、`os.path.normcase(os.path.abspath(...))` でそろえてから比べる。名前の始まりが同じだけのフォルダ（`memories_old`）は記憶のフォルダではない。ホームのほかの場所（ホームそのもの、Codex が利用者の作業のために作る `worktrees` の下）は利用者の作業で、ふつうに保存する。文の途中でこの文を引用しただけの発言も、ふつうに保存する。`cwd` がないときは、冒頭の文だけで決める。この決まりより前に保存された記録は消さない（消すかは利用者が決める）。理由: 利用者の発言として保存すると、利用者の言葉も答えも含まないのに、あとの検索の候補になる。
+
 **システム入力を除く**: 発言が `SYSTEM_PROMPT_PREFIXES`（`<task-notification>`、`<agent-message from=`、`<system-reminder>`）のどれかで始まる場合は repair・保存・検索を行いません。ターン ID は Codex から受け取ります。監査には `{"hook":"UserPromptSubmit","stage":"skipped","reason":"system_prompt"}` だけを書き、補足コンテキストに `_No relevant memories found._` を返します。先頭に連続する閉じた `<system-reminder>…</system-reminder>` ブロックを取り除き、システム接頭辞のない利用者の文が残れば、その文で保存拒否の判定・検索・保存を行います。閉じタグがない場合はシステム入力として扱います。
 
 ```json
@@ -1567,6 +1570,7 @@ python -m pytest tests -q --ignore=tests/test_api.py -k "not TestEmbedding"
 | 保存拒否と監査 | 監査・検索に先立って保存拒否と認証情報を判定し、該当する応答も除外する。JSONL の形式、ローテーション、除外印と監査受領印の期限切れ、再試行時の重複防止を確認する。除外印の読み書きに失敗した場合は警告を返し、通知先に書き込めるときは本文を含めず `exclusion_write_failed` を記録する。 |
 | 接続 | 2設定が必要。ルートを検証しコード版の違いを許容。片側だけの設定は通知する。検索・保存ごとに接続先を検証し、停止中・別ルートでも監査を残す。`/buffer` にフックIDを送り、ローカルDBへの退避、`/repair`・`/shutdown` は行わない。 |
 | 安全な入口 | 登録コマンドはPythonを隔離モードで起動。ソースフォルダでも起動でき、別の作業フォルダの同名モジュールを読み込まない。 |
+| `TestAppGeneratedRequests` | Codex のアプリが作った依頼（`test_codex_app.py` とフックのテスト）: 冒頭の文（先頭の空白のあとも）と、`memories`・`memories_v2` とその下のフォルダは、アプリの依頼である。途中で引用した文、ホームそのもの、`worktrees`、`memories_old`、ほかのフォルダは違う。既定のホームは `~/.codex`。Windows では拡張長の形も当たり、別のドライブは当たらない。印は 1 回だけ取れ、1 日より古い印は消える。フックの入口では、アプリの依頼とその turn の Stop が出力なしで終わり、監査の行・DB の行・送信待ちのファイル・印を残さない。Codex のホームの `worktrees` の下の発言と返答は保存される |
 
 ### Layer 5: `test_regressions.py`
 
