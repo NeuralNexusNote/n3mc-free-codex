@@ -7,6 +7,7 @@ nor the reply of that turn, writes nothing to the audit log and shows no notice.
 """
 
 import hashlib
+import json
 import os
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ APP_PROMPT_PREFIX = "This is an app-generated request"
 # Codex consolidates its own memories in these folders of its home (one per memory version).
 MEMORY_DIRS = ("memories", "memories_v2")
 MARKER_PREFIX = "app_"
-MARKER_LIFETIME_SECONDS = 86400
+MARKER_LIFETIME_SECONDS = 30 * 86400
 
 
 def codex_home():
@@ -61,13 +62,14 @@ def app_generated(text, cwd):
 
 
 def _marker(directory, session, turn):
-    digest = hashlib.sha256((session + "\0" + turn).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(json.dumps([session, turn], ensure_ascii=True).encode("ascii")).hexdigest()
     return Path(directory) / (MARKER_PREFIX + digest)
 
 
 def mark(directory, session, turn):
-    """Remember that this turn's prompt was app-generated, so that its Stop is skipped too. Markers older than a
-    day are removed. Returns False when the marker could not be written."""
+    """Remember that this turn's prompt was app-generated, so that its Stop is skipped too, also when Codex sends the
+    Stop again. Markers older than MARKER_LIFETIME_SECONDS are removed. Returns False when the marker could not be
+    written."""
     try:
         Path(directory).mkdir(parents=True, exist_ok=True)
         _marker(directory, session, turn).touch()
@@ -86,19 +88,18 @@ def mark(directory, session, turn):
     return True
 
 
-def take_mark(directory, session, turn):
-    """True when the turn's prompt was app-generated; the marker is removed."""
-    marker = _marker(directory, session, turn)
+def is_marked(directory, session, turn):
+    """True when the turn's prompt was app-generated. The marker stays, so a repeated Stop is skipped as well. A
+    marker that cannot be read counts as present: the reply is not saved."""
     try:
-        marker.unlink()
+        _marker(directory, session, turn).stat()
         return True
     except FileNotFoundError:
         return False
     except OSError:
-        return marker.exists()
+        return True
 
 
 def stop_is_app_generated(directory, session, turn, cwd):
     """True for the Stop of an app-generated turn (its prompt was marked, or it ran in a memory folder)."""
-    marked = take_mark(directory, session, turn)
-    return marked or in_memory_folder(cwd)
+    return in_memory_folder(cwd) or is_marked(directory, session, turn)

@@ -62,18 +62,36 @@ def test_windows_extended_length_forms(codex_home):
     assert not codex_app.in_memory_folder("\\\\?\\" + other_drive)
 
 
-def test_marker_is_taken_once(tmp_path):
-    assert codex_app.mark(tmp_path / "data", "session", "turn")
-    assert not codex_app.take_mark(tmp_path / "data", "session", "other-turn")
-    assert codex_app.stop_is_app_generated(tmp_path / "data", "session", "turn", None)
-    assert not codex_app.stop_is_app_generated(tmp_path / "data", "session", "turn", None)
+def test_marker_stays_for_repeated_stops(tmp_path):
+    directory = tmp_path / "data"
+    assert codex_app.mark(directory, "session", "turn")
+    for _ in range(3):
+        assert codex_app.stop_is_app_generated(directory, "session", "turn", None)
+    assert not codex_app.stop_is_app_generated(directory, "session", "other-turn", None)
+    assert not codex_app.stop_is_app_generated(directory, "other-session", "turn", None)
+    assert not codex_app.stop_is_app_generated(directory, "session\0tu", "rn", None)
+
+
+def test_marker_that_cannot_be_read_counts_as_present(tmp_path, monkeypatch):
+    def refuse(self, *args, **kwargs):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(codex_app.Path, "stat", refuse)
+    assert codex_app.is_marked(tmp_path, "session", "turn")
+
+
+def test_marker_write_failure_is_reported(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="ascii")
+    assert not codex_app.mark(blocker, "session", "turn")
 
 
 def test_old_markers_are_pruned(tmp_path):
     directory = tmp_path / "data"
     assert codex_app.mark(directory, "session", "old")
     old, = directory.glob(codex_app.MARKER_PREFIX + "*")
-    os.utime(old, (1, 1))
+    expired = os.path.getmtime(old) - codex_app.MARKER_LIFETIME_SECONDS - 60
+    os.utime(old, (expired, expired))
     assert codex_app.mark(directory, "session", "new")
     assert len(list(directory.glob(codex_app.MARKER_PREFIX + "*"))) == 1
-    assert not codex_app.take_mark(directory, "session", "old")
+    assert not codex_app.is_marked(directory, "session", "old")

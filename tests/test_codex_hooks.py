@@ -322,9 +322,10 @@ def test_app_generated_request_and_reply_leave_nothing(prompt, folder, tmp_path,
     cwd = {"cwd": str(home / folder)} if folder else {}
     assert send("UserPromptSubmit", prompt, **cwd) == 0
     assert send("Stop", "1. Next suggested message", **cwd) == 0
+    assert send("Stop", "1. Next suggested message", **cwd) == 0
     assert capsys.readouterr().out == ""
     assert not paths.AUDIT_LOG.exists() and not paths.DB_PATH.exists()
-    assert not list(paths.MEMORY_DIR.glob("app_*")) and not list(paths.MEMORY_DIR.glob("skip_*"))
+    assert len(list(paths.MEMORY_DIR.glob("app_*"))) == 1 and not list(paths.MEMORY_DIR.glob("skip_*"))
 
 
 def test_worktree_under_codex_home_is_saved(offline, tmp_path, monkeypatch):
