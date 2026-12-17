@@ -14,6 +14,7 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README (EN / JP): the request to send for setup is now a full paragraph instead of one line. It asks Codex to carry on without stopping from the prerequisite checks, the code generation and the installation through the hook registration and the tests that can run before the hooks are trusted, to end its final answer with the restart request and the hooks to trust, and, after you send "I restarted", to run §6 and §7 itself and report the Evidence Report. No change to the code.
 - README (EN / JP): the note after the request no longer says that Codex always asks once to confirm the folder; it says what to answer if it does.
 - Specification (EN / JP): the setup request in the Setup section and the Phase 1 request of "Appendix: Recommended Development Workflow" are now the same full paragraph as in the README.
+- README (EN / JP): the setup steps of Method A now end with the restart, and say to send "I restarted" in the same session afterwards, as in the quick start.
 
 ## [1.11.2] - 2026-12-16
 
