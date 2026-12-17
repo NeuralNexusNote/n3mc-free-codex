@@ -4,6 +4,12 @@ All notable changes to N3MemoryCore Free are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.3] - 2026-12-17
+
+### Fixed
+- **A later counter-question no longer hides a stored answer.** When the same question was asked again and only got a counter-question ("Which one do you mean?"), the search now keeps the earlier exchange that holds the answer as the row of that question, so its Q-A exchange with the answer is injected again. A question identical to the search whose exchanges have no answer is no longer offered as a basis for an answer (it can still be a weak match). Stored records do not change.
+- **Requests that Codex's app writes itself are not saved.** Next-message suggestion requests (text starting with `This is an app-generated request`) and Codex's own memory consolidation (run in `memories` / `memories_v2` under the Codex home), and their replies, are no longer saved as the user's turns. Records saved earlier are kept.
+
 ## [1.11.2] - 2026-12-16
 
 ### Changed

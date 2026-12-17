@@ -234,12 +234,97 @@ def _newest_first(conn, hits, cfg, since=None, until=None):
     return ordered
 
 
-def _collapse(hits):
+# Answered exchanges. A reply is cut into parts at runs of 。!！?？, at line breaks and at an ASCII "."
+# followed by white space ("1.5" stays whole); a part ends with a question when its last character, after
+# trailing white space, closing brackets and quotes, is ? or ？ ("!?" and "?!" count as questions).
+_ROLE_PREFIX_RE = re.compile(r"^\[[^\]]*\]\s*")
+_PART_SPLIT_RE = re.compile(r"(?<=[。!！?？])(?![。!！?？)）」』】〕\]}\"'”’》〉])|\n|(?<=\.)\s")
+_PART_TRAIL = " \t\r\n\u3000)）」』】〕]}\"'”’》〉"
+
+
+def _strip_role(content):
+    return _ROLE_PREFIX_RE.sub("", content or "", count=1).strip()
+
+
+def _ends_with_question(part):
+    text = part.rstrip(_PART_TRAIL)
+    if not text:
+        return False
+    if text[-1] in "?？":
+        return True
+    return text[-1] in "!！" and len(text) >= 2 and text[-2] in "?？"
+
+
+def _is_question_row(content):
+    return (content or "").startswith("[user") and _ends_with_question(_strip_role(content))
+
+
+def reply_tier(reply):
+    """1: a reply whose end is not a question. 2: it ends with a question, but an earlier part does not.
+    3: no reply, or every part of it ends with a question (a pure counter-question)."""
+    parts = [part.strip() for part in _PART_SPLIT_RE.split(reply or "") if part and part.strip()]
+    if not parts:
+        return 3
+    if not _ends_with_question(parts[-1]):
+        return 1
+    return 3 if all(_ends_with_question(part) for part in parts) else 2
+
+
+def _reply_tiers(conn, turns, since=None, until=None):
+    """One query per 100 exchanges, in the search's own period: the [claude rows of each turn in rowid order,
+    prefixes removed and joined, as a tier."""
+    texts = {turn: [] for turn in turns}
+    bounds, params = db.time_filter(since, until)
+    turn_ids = sorted(texts)
+    for start in range(0, len(turn_ids), 100):
+        batch = turn_ids[start:start + 100]
+        clauses = ",".join("?" for _ in batch)
+        sql = f"""SELECT m.turn_id, m.content FROM memories m
+                  WHERE m.turn_id IN ({clauses}) AND m.content LIKE '[claude%'{bounds} ORDER BY m.rowid"""
+        for turn, content in conn.execute(sql, [*batch, *params]):
+            texts[turn].append(_strip_role(content))
+    return {turn: reply_tier("\n".join(parts)) for turn, parts in texts.items()}
+
+
+def _answered_choice(conn, hits, query, since=None, until=None):
+    """Returns ({question content: id of the representative row}, kept rows, moved rows). Rule 1: rows of the
+    same question (a [user row ending with a question) are represented by the newest exchange of the lowest
+    tier. Rule 2: a question identical to the search query whose exchanges are all of tier 3 is no basis for
+    an answer: the rows of those exchanges move to the weak candidates."""
+    asked_text = query.strip()
+    groups = defaultdict(list)
+    for row in hits:
+        if row.get("turn_id") and _is_question_row(row["content"]):
+            groups[row["content"]].append(row)
+    asked = {content for content in groups if _strip_role(content) == asked_text}
+    todo = {content: rows for content, rows in groups.items() if len(rows) >= 2 or content in asked}
+    if not todo:
+        return {}, hits, []
+    tiers = _reply_tiers(conn, {row["turn_id"] for rows in todo.values() for row in rows}, since, until)
+    chosen, drop = {}, set()
+    for content, rows in todo.items():
+        best = min(tiers.get(row["turn_id"], 3) for row in rows)
+        if content in asked:
+            drop.update(row["turn_id"] for row in rows if tiers.get(row["turn_id"], 3) == 3)
+            if best == 3:
+                continue
+        chosen[content] = max((row for row in rows if tiers.get(row["turn_id"], 3) == best),
+                              key=lambda row: (row["timestamp"], row["id"]))["id"]
+    kept = [row for row in hits if not (row.get("turn_id") and row["turn_id"] in drop)]
+    return chosen, kept, [row for row in hits if row.get("turn_id") and row["turn_id"] in drop]
+
+
+def _collapse(hits, chosen=None):
+    chosen = chosen or {}
     keep = {}
     ranking_keys = ("score", "filter_score", "cos_sim", "keyword_relevance", "_version_group")
     for row in hits:
         leader = keep.setdefault(row["content"], row)
-        if (row["timestamp"], row["id"]) > (leader["timestamp"], leader["id"]):
+        if row["content"] in chosen:
+            newer = row is not leader and row["id"] == chosen[row["content"]]
+        else:
+            newer = (row["timestamp"], row["id"]) > (leader["timestamp"], leader["id"])
+        if newer:
             ranks = {key: leader[key] for key in ranking_keys if key in leader}
             keep[row["content"]] = dict(row, **ranks)
     return list(keep.values())
@@ -340,7 +425,11 @@ def hybrid_search(conn, query, cfg, session_id=None, since=None, until=None, *, 
             strong.append(row)
         else:
             weak.append(dict(row, weak=True))
-    strong = _cap(_collapse(strong), limit)
+    chosen = {}
+    if strong:
+        chosen, strong, moved = _answered_choice(conn, strong, query, since, until)
+        weak.extend(dict(row, weak=True) for row in moved)
+    strong = _cap(_collapse(strong, chosen), limit)
     failed_pairs = set()
     query_terms = set(db.fts_terms(query)) | set(db.fts_terms(query, bigram=True))
     matches = set().union(*(_term_matches(row["content"], query_terms) for row in strong))
