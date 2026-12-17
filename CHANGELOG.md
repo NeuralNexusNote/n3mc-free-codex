@@ -10,6 +10,10 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A later counter-question no longer hides a stored answer.** When the same question was asked again and only got a counter-question ("Which one do you mean?"), the search now keeps the earlier exchange that holds the answer as the row of that question, so its Q-A exchange with the answer is injected again. A question identical to the search whose exchanges have no answer is no longer offered as a basis for an answer (it can still be a weak match). Stored records do not change.
 - **Requests that Codex's app writes itself are not saved.** Next-message suggestion requests (text starting with `This is an app-generated request`) and Codex's own memory consolidation (run in `memories` / `memories_v2` under the Codex home), and their replies, are no longer saved as the user's turns. Records saved earlier are kept.
 
+### Docs
+- README (EN / JP): the request to send for setup is now a full paragraph instead of one line. It asks Codex to carry on without stopping from the prerequisite checks, the code generation and the installation through the hook registration and the tests that can run before the hooks are trusted, to end its final answer with the restart request and the hooks to trust, and, after you send "I restarted", to run §6 and §7 itself and report the Evidence Report. No change to the code.
+- README (EN / JP): the note after the request no longer says that Codex always asks once to confirm the folder; it says what to answer if it does.
+
 ## [1.11.2] - 2026-12-16
 
 ### Changed
