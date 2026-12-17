@@ -33,7 +33,12 @@ Of the AI's memory, N3MC covers the **conversation history** layer (what was sai
 1. In File Explorer, create an empty folder
 2. Put the specification `N3MemoryCore_v1.11.3_Free_EN.md` into it (put nothing else in it)
 3. **Open that folder as a workspace in Codex**.
-4. Send: "Please implement N3MemoryCore according to the specification `N3MemoryCore_v1.11.3_Free_EN.md`."
+4. Send this text as it is (Codex may stop partway on a short request):
+
+   ```text
+   Implement N3MemoryCore Free for Codex according to the specification `N3MemoryCore_v1.11.3_Free_EN.md`. The installation folder is this folder. Carry out the prerequisite checks, the code generation, the installation from this folder, the registration and check of the 2 hooks, and the tests that can run before the hooks are trusted, without stopping partway and without asking me to confirm. When everything is ready, end your final answer by asking me to restart Codex and naming the 2 hooks to trust. After I restart Codex, trust the hooks and send "I restarted" in this session, run the checks of §6 and the automated tests of §7 yourself, including the test inputs and the verification commands, and report the results in the Evidence Report.
+   ```
+
 5. When it is done, restart Codex (closing the window may not be enough; see [Restart Codex](#4-review-and-trust-the-hooks))
 
 After the restart, open the same session and send "I restarted". Codex checks that memory works and tells you what to do next.
@@ -282,7 +287,11 @@ Let Codex generate the code from the specification:
 1. **Make a folder**: in File Explorer, create one empty folder (for example `C:\Users\<you>\n3mc-free-codex`). The code is generated in this folder and stays in use after setup; do not delete or move it later.
 2. **Put the specification in it**: copy the downloaded specification `N3MemoryCore_v1.11.3_Free_EN.md` into that folder (put nothing else in it).
 3. **Open that folder as a workspace in Codex**.
-4. **Ask**: in the prompt box, send "Please implement N3MemoryCore according to the specification `N3MemoryCore_v1.11.3_Free_EN.md`."
+4. **Ask**: Codex may stop partway on a short request, so send this text in the prompt box as it is.
+
+   ```text
+   Implement N3MemoryCore Free for Codex according to the specification `N3MemoryCore_v1.11.3_Free_EN.md`. The installation folder is this folder. Carry out the prerequisite checks, the code generation, the installation from this folder, the registration and check of the 2 hooks, and the tests that can run before the hooks are trusted, without stopping partway and without asking me to confirm. When everything is ready, end your final answer by asking me to restart Codex and naming the 2 hooks to trust. After I restart Codex, trust the hooks and send "I restarted" in this session, run the checks of §6 and the automated tests of §7 yourself, including the test inputs and the verification commands, and report the results in the Evidence Report.
+   ```
 
 Codex shows the folder and asks you once to confirm it; then it writes the code, configures the hooks, and sets everything up. It stops instead if the folder holds other files, so that a project of yours is not overwritten.
 Setup takes about 30 minutes to 1 hour (varies by environment and model).
