@@ -292,6 +292,9 @@ Let Codex generate the code from the specification:
    ```text
    Implement N3MemoryCore Free for Codex according to the specification `N3MemoryCore_v1.11.3_Free_EN.md`. The installation folder is this folder. Carry out the prerequisite checks, the code generation, the installation from this folder, the registration and check of the 2 hooks, and the tests that can run before the hooks are trusted, without stopping partway and without asking me to confirm. When everything is ready, end your final answer by asking me to restart Codex and naming the 2 hooks to trust. After I restart Codex, trust the hooks and send "I restarted" in this session, run the checks of §6 and the automated tests of §7 yourself, including the test inputs and the verification commands, and report the results in the Evidence Report.
    ```
+5. When it is done, restart Codex (closing the window may not be enough; see [Restart Codex](#4-review-and-trust-the-hooks))
+
+After the restart, open the same session and send "I restarted". Codex checks that memory works and tells you what to do next.
 
 If Codex shows the folder and asks you to confirm it, check that it is the folder from step 1 and answer "yes". Codex writes the code, configures the hooks, and sets everything up. It stops instead if the folder holds other files, so that a project of yours is not overwritten.
 Setup takes about 30 minutes to 1 hour (varies by environment and model).
