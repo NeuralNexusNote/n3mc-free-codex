@@ -1090,10 +1090,10 @@ Invalid UTF-8, malformed JSON, and conflicting `session_id` and `thread_id` each
 
 ### AGENTS.md guidance
 
-During source generation, place the block below in the installation checkout's `AGENTS.md`. Preserve everything outside it. Update a prior block only when its contents match a shipped template. Keep hand-edited blocks and tell the user if one needs review. Hook execution and CLI use read or write memory through the data folder. Codex reads the guidance from the project file.
+During source generation, place the rendered block below in the project's `AGENTS.md`. Preserve everything outside it. Update a prior block only when its contents match a shipped template. Keep hand-edited blocks and tell the user if one needs review. Hook execution and CLI use read or write memory through the data folder. Codex reads the guidance from the project file.
 
 ````markdown
-<!-- n3mc-free-codex-behavior v3 -->
+<!-- n3mc-free-codex-behavior v4 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
@@ -1125,15 +1125,15 @@ it.
 
 ## Active RAG
 When prior context would help, run a search proactively. **Always invoke via
-`python -m n3memorycore_free_codex.n3memory --search "<keywords>"`**. Follow the user’s Codex approval settings.
-Where `python` is not a command (common on Linux and macOS), run the same
-command as `python3 -m`, also when a line shown to you says `python -m`.
+`{cli} --search "<keywords>"`**. Follow the user’s Codex approval settings.
+If an N3MemoryCore command shown to you starts with `python -m` or
+`python3 -m`, use the full-path command prefix above with the same arguments.
 
 ## Cut Exchanges
 A Q-A exchange may end with a line like
 `_(N more chunk(s) of this exchange omitted. Full text: ...)_`. If the omitted
 part is needed for your answer, run the command shown there
-(`python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>`) and read the full
+(`{cli} --show-turn <turn_id>`) and read the full
 text before answering.
 
 ## Recall Acknowledgment
@@ -1148,6 +1148,8 @@ If a save fails physically, surface the warning prominently:
 > ⚠️ Physical save failed. Current memories may be lost.
 <!-- /n3mc-free-codex-behavior -->
 ````
+
+**Command form (`{cli}`)**: replace every `{cli}` in the block with a manual command prefix built from the absolute `sys.executable` of the Python that has the package. Use `& 'C:/Program Files/Python/python.exe' -m n3memorycore_free_codex.n3memory` in Windows PowerShell, doubling any single quote in the path. Use `'/opt/Python Env/bin/python' -m n3memorycore_free_codex.n3memory` in POSIX shells, replacing each `'` in the path with `'"'"'`. Compare the shipped blocks as LF-normalized text with one final line feed. Replace the existing absolute-path command prefixes with `{cli}` for comparison with the current template so that moving Python does not prevent an update. Skip a byte-identical update and preserve hand edits and text outside the block. Include `3b48b443d47f4e88` among the known hashes (first 16 hex digits of SHA-256) for earlier blocks. For source generation, the generating agent installs the package, substitutes the prefix, and places the resulting block. For a pip installation, the user or setup agent runs `-c "import sys; print(sys.executable)"` with the Python used to install the package, then places the rendered block in the project’s `AGENTS.md`. The `--init` command registers the hooks.
 
 ## 4.5. FastAPI Endpoint Specification
 
