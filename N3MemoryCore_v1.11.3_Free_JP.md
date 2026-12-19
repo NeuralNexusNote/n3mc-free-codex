@@ -1084,10 +1084,10 @@ Stop フックは、30日より古い監査の受け取り印と除外の目印�
 
 ### AGENTS.md の行動指針
 
-ソース生成時に、インストール先の `AGENTS.md` に下の囲みをそのまま書く。囲みの外は保持する。既存の囲みは配布済みのひな形と内容が一致する場合に更新する。手で直された囲みは保持し、確認が必要な場合は利用者に知らせる。フックと CLI はデータフォルダを通じて記憶を読み書きし、Codex がプロジェクトのファイルから行動指針を読む。
+ソース生成時に、プロジェクトの `AGENTS.md` に、下のひな形を描画した囲みを書く。囲みの外は保持する。既存の囲みは配布済みのひな形と内容が一致する場合に更新する。手で直された囲みは保持し、確認が必要な場合は利用者に知らせる。フックと CLI はデータフォルダを通じて記憶を読み書きし、Codex がプロジェクトのファイルから行動指針を読む。
 
 ````markdown
-<!-- n3mc-free-codex-behavior v3 -->
+<!-- n3mc-free-codex-behavior v4 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
@@ -1119,15 +1119,15 @@ it.
 
 ## Active RAG
 When prior context would help, run a search proactively. **Always invoke via
-`python -m n3memorycore_free_codex.n3memory --search "<keywords>"`**. Follow the user’s Codex approval settings.
-Where `python` is not a command (common on Linux and macOS), run the same
-command as `python3 -m`, also when a line shown to you says `python -m`.
+`{cli} --search "<keywords>"`**. Follow the user’s Codex approval settings.
+If an N3MemoryCore command shown to you starts with `python -m` or
+`python3 -m`, use the full-path command prefix above with the same arguments.
 
 ## Cut Exchanges
 A Q-A exchange may end with a line like
 `_(N more chunk(s) of this exchange omitted. Full text: ...)_`. If the omitted
 part is needed for your answer, run the command shown there
-(`python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>`) and read the full
+(`{cli} --show-turn <turn_id>`) and read the full
 text before answering.
 
 ## Recall Acknowledgment
@@ -1142,6 +1142,8 @@ If a save fails physically, surface the warning prominently:
 > ⚠️ Physical save failed. Current memories may be lost.
 <!-- /n3mc-free-codex-behavior -->
 ````
+
+**コマンドの形（`{cli}`）**: 製品を入れた Python の `sys.executable` の絶対パスから、手動実行用のコマンドを組み立て、囲み内のすべての `{cli}` を置き換える。Windows PowerShell は `& 'C:/Program Files/Python/python.exe' -m n3memorycore_free_codex.n3memory` の形で、パス内の一重引用符は重ねる。POSIX シェルは `'/opt/Python Env/bin/python' -m n3memorycore_free_codex.n3memory` の形で、パス内の `'` は `'"'"'` に置き換える。配布済みの囲みとの比較では、LF に正規化した本文の末尾に改行を 1 つ含める。既存の絶対パス付きコマンドを `{cli}` に戻した本文が現行ひな形と一致すれば、Python の場所が変わった場合も更新する。変更のない囲みは書き直さず、手編集された囲みと囲みの外の内容を保持する。旧版の既知ハッシュ（SHA-256 の先頭 16 桁）に `3b48b443d47f4e88` を含める。 ソースから生成する場合は、生成担当のエージェントがパッケージを入れた後に置き換えて設置する。pip から導入する場合は、導入した利用者またはセットアップを担当するエージェントが、同じ Python で `-c "import sys; print(sys.executable)"` を実行してパスを確認し、Codex を使うプロジェクトの `AGENTS.md` に描画済みの囲みを置く。`--init` はフック登録を担当する。
 
 ## 4.5. FastAPI エンドポイント仕様
 

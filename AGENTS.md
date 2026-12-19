@@ -1,4 +1,4 @@
-<!-- n3mc-free-codex-behavior v3 -->
+<!-- n3mc-free-codex-behavior v4 -->
 # N3MemoryCore Behavioral Guidelines
 
 These guidelines apply to every Codex session in this project. Codex reads this managed block from `AGENTS.md`.
@@ -30,15 +30,15 @@ it.
 
 ## Active RAG
 When prior context would help, run a search proactively. **Always invoke via
-`python -m n3memorycore_free_codex.n3memory --search "<keywords>"`**. Follow the user’s Codex approval settings.
-Where `python` is not a command (common on Linux and macOS), run the same
-command as `python3 -m`, also when a line shown to you says `python -m`.
+`{cli} --search "<keywords>"`**. Follow the user’s Codex approval settings.
+If an N3MemoryCore command shown to you starts with `python -m` or
+`python3 -m`, use the full-path command prefix above with the same arguments.
 
 ## Cut Exchanges
 A Q-A exchange may end with a line like
 `_(N more chunk(s) of this exchange omitted. Full text: ...)_`. If the omitted
 part is needed for your answer, run the command shown there
-(`python -m n3memorycore_free_codex.n3memory --show-turn <turn_id>`) and read the full
+(`{cli} --show-turn <turn_id>`) and read the full
 text before answering.
 
 ## Recall Acknowledgment

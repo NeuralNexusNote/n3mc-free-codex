@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_agents_block_says_only_the_last_message_is_saved():
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert text.startswith("<!-- n3mc-free-codex-behavior v3 -->")
-    assert "only the last message" in text and "python3 -m" in text
+    assert text.startswith("<!-- n3mc-free-codex-behavior v4 -->")
+    assert "only the last message" in text and "`{cli} --search \"<keywords>\"`" in text
+    assert "starts with `python -m` or\n`python3 -m`" in text and "n3memorycore_free_codex.n3memory" not in text
 
 
 class TestAuditLogIsPrivate:
@@ -72,3 +73,11 @@ class TestOverlapStartsAtWord:
         for chunk in chunks[1:]:
             first = chunk.split()[0]
             assert first.startswith("Word") or first in ("carries", "information."), first
+
+
+def test_distributed_guidance_matches_both_source_specifications():
+    template = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    specs = sorted(ROOT.glob("N3MemoryCore_v*_Free_*.md"))
+    assert len(specs) == 2
+    for spec in specs:
+        assert "\n" + template in spec.read_text(encoding="utf-8")
